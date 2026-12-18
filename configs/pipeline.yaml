@@ -1,0 +1,25 @@
+ingestion:
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  chunk_size_tokens: 650
+  min_chunk_tokens: 500
+  max_chunk_tokens: 800
+  chunk_overlap_tokens: 100
+
+embeddings:
+  model_name: "BAAI/bge-small-en-v1.5"
+  normalize_embeddings: true
+
+vector_store:
+  persist_directory: "data/indexes/chroma"
+  collection_name: "docs_v1"
+
+retrieval:
+  top_k: 5
+  score_threshold: 0.0
+
+generation:
+  model_name: "gemini-2.5-flash"
+  temperature: 0.0
+  max_output_tokens: 1024
+  prompt_path: "configs/prompts/rag_v1.yaml"
