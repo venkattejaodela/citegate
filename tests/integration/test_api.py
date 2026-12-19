@@ -129,7 +129,7 @@ def test_query_answerable_returns_grounded_response() -> None:
 
     assert len(llm_client.models.calls) == 1
     call = llm_client.models.calls[0]
-    assert call["model"] == "gemini-2.5-flash"
+    assert call["model"] == "gemini-3.5-flash-lite"
     assert "chunk-001" in call["contents"]
     assert "docs/security.md" in call["contents"]
     assert "Log Retention" in call["contents"]
