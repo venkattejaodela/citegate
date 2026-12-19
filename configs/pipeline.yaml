@@ -19,7 +19,7 @@ retrieval:
   score_threshold: 0.0
 
 generation:
-  model_name: "gemini-2.5-flash"
+  model_name: "gemini-3.5-flash-lite"
   temperature: 0.0
   max_output_tokens: 1024
   prompt_path: "configs/prompts/rag_v1.yaml"

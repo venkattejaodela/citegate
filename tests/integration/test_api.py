@@ -1,0 +1,194 @@
+"""Integration tests for the FastAPI RAG service."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from rag_app.api.main import create_app
+from rag_app.schemas.documents import DocumentChunk, DocumentMetadata, RetrievedChunk
+from rag_app.schemas.generation import Citation, Claim, GeneratedAnswer, QueryResponse
+from rag_app.settings import load_settings
+
+
+def _sample_retrieved_chunk() -> RetrievedChunk:
+    chunk = DocumentChunk(
+        chunk_id="chunk-001",
+        doc_id="doc-001",
+        text="Retention policy requires deleting temporary logs after 30 days.",
+        token_count=10,
+        content_hash="hash-001",
+        metadata=DocumentMetadata(
+            source_path="docs/security.md",
+            title="Security Guide",
+            section_heading="Log Retention",
+            page_number=2,
+        ),
+    )
+    return RetrievedChunk(chunk=chunk, score=0.92, rank=1, retriever="dense")
+
+
+class FakeRetriever:
+    """In-memory mock retriever for API integration tests."""
+
+    def __init__(self, chunks: list[RetrievedChunk]) -> None:
+        self._chunks = chunks
+        self.calls: list[tuple[str, int | None]] = []
+
+    def search(self, query: str, top_k: int | None = None) -> list[RetrievedChunk]:
+        self.calls.append((query, top_k))
+        if top_k is None:
+            return list(self._chunks)
+        return list(self._chunks[:top_k])
+
+
+@dataclass
+class _FakeResponse:
+    text: str | None = None
+
+
+class _FakeModelsNamespace:
+    def __init__(self, answer: GeneratedAnswer) -> None:
+        self._answer = answer
+        self.calls: list[dict[str, Any]] = []
+
+    def generate_content(
+        self,
+        *,
+        model: str,
+        contents: str,
+        config: Any,
+    ) -> _FakeResponse:
+        self.calls.append({"model": model, "contents": contents, "config": config})
+        return _FakeResponse(text=self._answer.model_dump_json())
+
+
+class FakeGenAIClient:
+    """Mock Google GenAI client capturing structured-output requests."""
+
+    def __init__(self, answer: GeneratedAnswer) -> None:
+        self.models = _FakeModelsNamespace(answer)
+
+
+def test_health_endpoint() -> None:
+    """GET /health returns 200 OK with status ok."""
+    app = create_app(
+        settings=load_settings(env_file=None),
+        vector_store=FakeRetriever([]),
+    )
+    client = TestClient(app)
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_query_answerable_returns_grounded_response() -> None:
+    """POST /query returns a validated QueryResponse with citations for answerable queries."""
+    chunk = _sample_retrieved_chunk()
+    retriever = FakeRetriever([chunk])
+    expected_answer = GeneratedAnswer(
+        answer="Temporary logs must be deleted after 30 days.",
+        is_answerable=True,
+        claims=[
+            Claim(
+                statement="Temporary logs must be deleted after 30 days.",
+                citations=[
+                    Citation(
+                        chunk_id="chunk-001",
+                        quote="deleting temporary logs after 30 days",
+                        page=2,
+                    )
+                ],
+            )
+        ],
+    )
+    llm_client = FakeGenAIClient(expected_answer)
+    app = create_app(
+        settings=load_settings(env_file=None),
+        vector_store=retriever,
+        llm_client=llm_client,
+    )
+    client = TestClient(app)
+
+    response = client.post(
+        "/query",
+        json={"query": "How long are temporary logs kept?", "top_k": 3},
+    )
+
+    assert response.status_code == 200
+    payload = QueryResponse.model_validate(response.json())
+    assert payload.answer.is_answerable is True
+    assert payload.answer.claims[0].citations[0].chunk_id == "chunk-001"
+    assert len(payload.retrieved_chunks) == 1
+    assert payload.latency_ms >= 0.0
+    assert retriever.calls == [("How long are temporary logs kept?", 3)]
+
+    assert len(llm_client.models.calls) == 1
+    call = llm_client.models.calls[0]
+    assert call["model"] == "gemini-2.5-flash"
+    assert "chunk-001" in call["contents"]
+    assert "docs/security.md" in call["contents"]
+    assert "Log Retention" in call["contents"]
+    assert call["config"].response_mime_type == "application/json"
+    assert call["config"].response_schema is None
+    assert call["config"].response_json_schema == GeneratedAnswer.model_json_schema()
+
+
+def test_query_unanswerable_from_llm_abstention() -> None:
+    """POST /query returns an abstention QueryResponse when context is insufficient."""
+    chunk = _sample_retrieved_chunk()
+    retriever = FakeRetriever([chunk])
+    abstention = GeneratedAnswer(
+        answer="I cannot determine the CEO's favorite color from the provided documents.",
+        is_answerable=False,
+        claims=[],
+        abstention_reason="The retrieved context only covers log retention policies.",
+    )
+    llm_client = FakeGenAIClient(abstention)
+    app = create_app(
+        settings=load_settings(env_file=None),
+        vector_store=retriever,
+        llm_client=llm_client,
+    )
+    client = TestClient(app)
+
+    response = client.post("/query", json={"query": "What is the CEO's favorite color?"})
+
+    assert response.status_code == 200
+    payload = QueryResponse.model_validate(response.json())
+    assert payload.answer.is_answerable is False
+    assert payload.answer.claims == []
+    assert payload.answer.abstention_reason is not None
+    assert len(llm_client.models.calls) == 1
+
+
+def test_query_unanswerable_short_circuits_when_no_chunks_retrieved() -> None:
+    """POST /query abstains without calling Gemini when retrieval returns no chunks."""
+    retriever = FakeRetriever([])
+    unused_answer = GeneratedAnswer(
+        answer="Unused",
+        is_answerable=False,
+        claims=[],
+        abstention_reason="Unused",
+    )
+    llm_client = FakeGenAIClient(unused_answer)
+    app = create_app(
+        settings=load_settings(env_file=None),
+        vector_store=retriever,
+        llm_client=llm_client,
+    )
+    client = TestClient(app)
+
+    response = client.post("/query", json={"query": "Anything there?"})
+
+    assert response.status_code == 200
+    payload = QueryResponse.model_validate(response.json())
+    assert payload.answer.is_answerable is False
+    assert payload.answer.claims == []
+    assert payload.answer.abstention_reason is not None
+    assert payload.retrieved_chunks == []
+    assert llm_client.models.calls == []
