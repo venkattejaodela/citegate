@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Any, Protocol
 
@@ -62,7 +63,19 @@ def _parse_generated_answer(response: Any) -> GeneratedAnswer:
     raw_text = getattr(response, "text", None)
     if not isinstance(raw_text, str) or not raw_text.strip():
         raise ValueError("Gemini returned an empty response when structured JSON was expected.")
-    return GeneratedAnswer.model_validate_json(raw_text)
+    payload = json.loads(raw_text)
+    if (
+        isinstance(payload, dict)
+        and payload.get("is_answerable") is False
+        and not str(payload.get("answer") or "").strip()
+    ):
+        reason = payload.get("abstention_reason")
+        payload["answer"] = (
+            reason.strip()
+            if isinstance(reason, str) and reason.strip()
+            else "I cannot answer this question based on the provided context."
+        )
+    return GeneratedAnswer.model_validate(payload)
 
 
 class AnswerGenerator:

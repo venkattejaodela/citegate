@@ -1,0 +1,371 @@
+{
+  "dataset_path": "evals\\golden_dataset.jsonl",
+  "top_k": 5,
+  "summary": {
+    "total_cases": 15,
+    "answerable_cases": 12,
+    "unanswerable_cases": 3,
+    "recall_at_5": 0.8333333333333334,
+    "citation_validity_rate": 1.0,
+    "total_citations": 19,
+    "valid_citations": 19,
+    "abstention_accuracy": 0.8666666666666667,
+    "p50_latency_ms": 1353.816500000903,
+    "p95_latency_ms": 13695.829050000424
+  },
+  "results": [
+    {
+      "question": "Why should you raise HTTPException instead of returning it in a FastAPI path operation or utility function?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": true,
+      "expected_chunk_ids": [
+        "doc_6517c0dc761a7656_c0003_1c51e120"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_6517c0dc761a7656_c0003_1c51e120",
+        "doc_6517c0dc761a7656_c0009_a219b796",
+        "doc_6517c0dc761a7656_c0011_601861d4",
+        "doc_6517c0dc761a7656_c0001_ac1d2651",
+        "doc_6517c0dc761a7656_c0007_54f962d2"
+      ],
+      "cited_chunk_ids": [
+        "doc_6517c0dc761a7656_c0003_1c51e120",
+        "doc_6517c0dc761a7656_c0003_1c51e120"
+      ],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 1.0,
+      "abstention_correct": true,
+      "latency_ms": 16713.36490000067,
+      "answer": "You should raise HTTPException instead of returning it because HTTPException is a normal Python exception, meaning you raise it rather than return it. If you raise it inside a utility function called by a path operation function, it will terminate the request right away and send the HTTP error to the client without running the rest of the code in the path operation function.",
+      "abstention_reason": null
+    },
+    {
+      "question": "What is the difference between FastAPI's HTTPException and Starlette's HTTPException when registering exception handlers?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": true,
+      "expected_chunk_ids": [
+        "doc_6517c0dc761a7656_c0011_601861d4"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_6517c0dc761a7656_c0011_601861d4",
+        "doc_6517c0dc761a7656_c0009_a219b796",
+        "doc_6517c0dc761a7656_c0006_b78cdaa0",
+        "doc_6517c0dc761a7656_c0007_54f962d2",
+        "doc_8370fd3819e2944e_c0006_83404bbf"
+      ],
+      "cited_chunk_ids": [
+        "doc_6517c0dc761a7656_c0011_601861d4",
+        "doc_6517c0dc761a7656_c0011_601861d4"
+      ],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 1.0,
+      "abstention_correct": true,
+      "latency_ms": 1380.3699000000051,
+      "answer": "When registering an exception handler, you should register it for Starlette's HTTPException rather than FastAPI's HTTPException. Doing this ensures that if any part of Starlette's internal code, a plug-in, or a Starlette extension raises a Starlette HTTPException, your handler will be able to catch and handle it.",
+      "abstention_reason": null
+    },
+    {
+      "question": "What parameter do you pass when creating an OAuth2PasswordBearer instance, and what does it represent?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": true,
+      "expected_chunk_ids": [
+        "doc_ab18e7e2b711389d_c0006_ea460c13"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_ab18e7e2b711389d_c0006_ea460c13",
+        "doc_ab18e7e2b711389d_c0007_8a36d5b7",
+        "doc_ab18e7e2b711389d_c0005_e1021a17",
+        "doc_d973338e7cb42543_c0011_ffc63624",
+        "doc_90288e18d4be2d94_c0006_3e1bbffc"
+      ],
+      "cited_chunk_ids": [
+        "doc_ab18e7e2b711389d_c0006_ea460c13",
+        "doc_ab18e7e2b711389d_c0006_ea460c13"
+      ],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 1.0,
+      "abstention_correct": true,
+      "latency_ms": 1438.8527999999496,
+      "answer": "When creating an instance of the OAuth2PasswordBearer class, you pass in the tokenUrl parameter, which represents the URL that the client uses to send the username and password in order to obtain a token.",
+      "abstention_reason": null
+    },
+    {
+      "question": "What does setting response_model_exclude_unset=True do on a FastAPI path operation decorator?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": true,
+      "expected_chunk_ids": [
+        "doc_b8e05fc59ca969af_c0016_7e8f3a7c"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_b8e05fc59ca969af_c0021_23cde0b9",
+        "doc_b8e05fc59ca969af_c0016_7e8f3a7c",
+        "doc_b8e05fc59ca969af_c0019_1f316d7d",
+        "doc_b8e05fc59ca969af_c0002_27c4c88c",
+        "doc_21676d59dabad17a_c0018_a3cf0072"
+      ],
+      "cited_chunk_ids": [
+        "doc_b8e05fc59ca969af_c0016_7e8f3a7c",
+        "doc_b8e05fc59ca969af_c0021_23cde0b9"
+      ],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 1.0,
+      "abstention_correct": true,
+      "latency_ms": 1353.816500000903,
+      "answer": "Setting response_model_exclude_unset=True on a path operation decorator ensures that default values are not included in the response, returning only the values that were explicitly set.",
+      "abstention_reason": null
+    },
+    {
+      "question": "How do you pass a dependency function to Depends in a FastAPI path operation parameter?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": true,
+      "expected_chunk_ids": [
+        "doc_65fe3aa417767324_c0005_a7346fed"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_65fe3aa417767324_c0005_a7346fed",
+        "doc_65fe3aa417767324_c0003_82ede425",
+        "doc_65fe3aa417767324_c0009_2d5a0ebc",
+        "doc_8370fd3819e2944e_c0009_03bf37f9",
+        "doc_8370fd3819e2944e_c0013_f905358d"
+      ],
+      "cited_chunk_ids": [
+        "doc_65fe3aa417767324_c0005_a7346fed",
+        "doc_65fe3aa417767324_c0005_a7346fed"
+      ],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 1.0,
+      "abstention_correct": true,
+      "latency_ms": 1374.7556999987864,
+      "answer": "To pass a dependency function to Depends in a FastAPI path operation parameter, you give `Depends` a single parameter that is the function itself without calling it directly (meaning you do not add parentheses at the end), and pass it as a parameter to `Depends()`.",
+      "abstention_reason": null
+    },
+    {
+      "question": "How can you reuse a Depends dependency across multiple FastAPI path operations without repeating the full annotation?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": true,
+      "expected_chunk_ids": [
+        "doc_65fe3aa417767324_c0006_f4e18ba5"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_64aaeaf1b57ae169_c0004_ca51dc2e",
+        "doc_65fe3aa417767324_c0003_82ede425",
+        "doc_65fe3aa417767324_c0005_a7346fed",
+        "doc_65fe3aa417767324_c0006_f4e18ba5",
+        "doc_64aaeaf1b57ae169_c0003_3ef16de6"
+      ],
+      "cited_chunk_ids": [
+        "doc_65fe3aa417767324_c0006_f4e18ba5",
+        "doc_65fe3aa417767324_c0006_f4e18ba5"
+      ],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 1.0,
+      "abstention_correct": true,
+      "latency_ms": 2048.714200000177,
+      "answer": "To reuse an Annotated dependency across multiple path operations without repeating the full annotation, you can use Python's type alias feature by storing the Annotated value in a variable and using that variable in multiple places.",
+      "abstention_reason": null
+    },
+    {
+      "question": "What should you do if you catch an exception inside a FastAPI dependency that uses yield and except?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": true,
+      "expected_chunk_ids": [
+        "doc_8370fd3819e2944e_c0007_db72e410"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_8370fd3819e2944e_c0006_83404bbf",
+        "doc_8370fd3819e2944e_c0007_db72e410",
+        "doc_8370fd3819e2944e_c0003_efaad621",
+        "doc_8370fd3819e2944e_c0005_464547d4",
+        "doc_8370fd3819e2944e_c0011_e9315385"
+      ],
+      "cited_chunk_ids": [
+        "doc_8370fd3819e2944e_c0007_db72e410"
+      ],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 1.0,
+      "abstention_correct": true,
+      "latency_ms": 999.1752999994787,
+      "answer": "If you catch an exception in a dependency with yield and except, unless you are raising another exception like an HTTPException, you should re-raise the original exception.",
+      "abstention_reason": null
+    },
+    {
+      "question": "How do you receive a BackgroundTasks object in a FastAPI path operation function?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": true,
+      "expected_chunk_ids": [
+        "doc_d885962a84a7ddfc_c0001_98109b44"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_d885962a84a7ddfc_c0005_9f452247",
+        "doc_d885962a84a7ddfc_c0001_98109b44",
+        "doc_d885962a84a7ddfc_c0007_15f01892",
+        "doc_d885962a84a7ddfc_c0004_a4fc946a",
+        "doc_d885962a84a7ddfc_c0002_acebf50d"
+      ],
+      "cited_chunk_ids": [
+        "doc_d885962a84a7ddfc_c0001_98109b44",
+        "doc_d885962a84a7ddfc_c0001_98109b44"
+      ],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 1.0,
+      "abstention_correct": true,
+      "latency_ms": 12402.599400000327,
+      "answer": "To receive a BackgroundTasks object in a FastAPI path operation function, you first import BackgroundTasks and then define a parameter in your path operation function with a type declaration of BackgroundTasks. FastAPI will automatically create the object and pass it to that parameter.",
+      "abstention_reason": null
+    },
+    {
+      "question": "How do you configure CORS in a FastAPI application using CORSMiddleware?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": true,
+      "expected_chunk_ids": [
+        "doc_093f080fa40a1409_c0004_67fa1195"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_093f080fa40a1409_c0004_67fa1195",
+        "doc_093f080fa40a1409_c0007_6e4fb280",
+        "doc_093f080fa40a1409_c0005_60404c93",
+        "doc_21676d59dabad17a_c0014_3720c897",
+        "doc_fccb3f9d748448a0_c0001_4b039554"
+      ],
+      "cited_chunk_ids": [
+        "doc_093f080fa40a1409_c0004_67fa1195",
+        "doc_093f080fa40a1409_c0004_67fa1195"
+      ],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 1.0,
+      "abstention_correct": true,
+      "latency_ms": 1688.742700000148,
+      "answer": "To configure CORS in a FastAPI application using CORSMiddleware, you import CORSMiddleware, create a list of allowed origins as strings, and add it as a middleware to your FastAPI application. You can also configure supported arguments such as allow_origins, allow_origin_regex, allow_methods, allow_headers, allow_credentials, expose_headers, and max_age.",
+      "abstention_reason": null
+    },
+    {
+      "question": "What parameters does a FastAPI @app.middleware(\"http\") function receive?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": true,
+      "expected_chunk_ids": [
+        "doc_fccb3f9d748448a0_c0001_4b039554"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_fccb3f9d748448a0_c0000_c254dbf1",
+        "doc_fccb3f9d748448a0_c0001_4b039554",
+        "doc_5687e1a42e3baf16_c0009_127009fe",
+        "doc_6517c0dc761a7656_c0004_d570a3d0",
+        "doc_6517c0dc761a7656_c0009_a219b796"
+      ],
+      "cited_chunk_ids": [
+        "doc_fccb3f9d748448a0_c0001_4b039554",
+        "doc_fccb3f9d748448a0_c0001_4b039554"
+      ],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 1.0,
+      "abstention_correct": true,
+      "latency_ms": 1288.5016999989602,
+      "answer": "A FastAPI @app.middleware(\"http\") function receives the request and a function call_next that receives the request as a parameter.",
+      "abstention_reason": null
+    },
+    {
+      "question": "How do you declare a FastAPI path parameter that itself contains a file path with slashes?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": false,
+      "expected_chunk_ids": [
+        "doc_f2f6d4c24b695b84_c0018_b14e8d0c"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_f2f6d4c24b695b84_c0017_31db7a0d",
+        "doc_5687e1a42e3baf16_c0008_849238fa",
+        "doc_5687e1a42e3baf16_c0009_127009fe",
+        "doc_60fe377495c00db6_c0004_7943df6f",
+        "doc_f2f6d4c24b695b84_c0000_61285be8"
+      ],
+      "cited_chunk_ids": [],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 0.0,
+      "abstention_correct": false,
+      "latency_ms": 1271.1742999999842,
+      "answer": "The provided context mentions that you can declare a path parameter containing a path using internal tools from Starlette, but it does not provide the specific syntax or code example for how to declare it.",
+      "abstention_reason": "The context chunks mention that you can declare a path parameter containing a path using internal Starlette tools, but they do not provide the instructions, code syntax, or exact method for how to do it."
+    },
+    {
+      "question": "How do you make a query parameter required in a FastAPI path operation function?",
+      "expected_is_answerable": true,
+      "predicted_is_answerable": false,
+      "expected_chunk_ids": [
+        "doc_60fe377495c00db6_c0005_06b3132b"
+      ],
+      "retrieved_chunk_ids": [
+        "doc_5687e1a42e3baf16_c0009_127009fe",
+        "doc_60fe377495c00db6_c0002_36001ead",
+        "doc_65fe3aa417767324_c0003_82ede425",
+        "doc_60fe377495c00db6_c0004_7943df6f",
+        "doc_5687e1a42e3baf16_c0008_849238fa"
+      ],
+      "cited_chunk_ids": [],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": 0.0,
+      "abstention_correct": false,
+      "latency_ms": 1014.7528999987117,
+      "answer": "I am sorry, but the provided context chunks do not contain information on how to make a query parameter required in a FastAPI path operation function (they only mention how query parameters are recognized as optional when they have a default value like `= None`).",
+      "abstention_reason": "The provided context contains information about optional query parameters and default values, but does not state how to explicitly make a query parameter required."
+    },
+    {
+      "question": "How do you configure Django's settings.py DATABASES dictionary for PostgreSQL connection pooling?",
+      "expected_is_answerable": false,
+      "predicted_is_answerable": false,
+      "expected_chunk_ids": [],
+      "retrieved_chunk_ids": [
+        "doc_d973338e7cb42543_c0005_2c4b5763",
+        "doc_b8e05fc59ca969af_c0017_fd2ee8cd",
+        "doc_65fe3aa417767324_c0005_a7346fed",
+        "doc_5687e1a42e3baf16_c0002_b24dcd53",
+        "doc_b8e05fc59ca969af_c0016_7e8f3a7c"
+      ],
+      "cited_chunk_ids": [],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": null,
+      "abstention_correct": true,
+      "latency_ms": 1048.1313000000227,
+      "answer": "The provided context does not contain information on how to configure Django's settings.py DATABASES dictionary for PostgreSQL connection pooling.",
+      "abstention_reason": "The provided context chunks are about pwdlib, response models, FastAPI dependencies, and data models, and do not contain any information regarding Django's DATABASES configuration or PostgreSQL connection pooling."
+    },
+    {
+      "question": "How do you register a Flask Blueprint with a url_prefix in a Flask application factory?",
+      "expected_is_answerable": false,
+      "predicted_is_answerable": false,
+      "expected_chunk_ids": [],
+      "retrieved_chunk_ids": [
+        "doc_f2f6d4c24b695b84_c0010_49180b74",
+        "doc_ab18e7e2b711389d_c0003_886e16be",
+        "doc_21676d59dabad17a_c0011_38c7be3b",
+        "doc_6517c0dc761a7656_c0002_8cfb15b0",
+        "doc_b27dfa9e6590b43c_c0002_caedd9b6"
+      ],
+      "cited_chunk_ids": [],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": null,
+      "abstention_correct": true,
+      "latency_ms": 1321.6747999995277,
+      "answer": "I am sorry, but the provided context does not contain information about registering a Flask Blueprint with a url_prefix in a Flask application factory.",
+      "abstention_reason": "The provided context chunks only discuss FastAPI features, path parameters, entrypoints in pyproject.toml, error handling, and security dependencies, and do not contain any information regarding Flask or Flask Blueprints."
+    },
+    {
+      "question": "What is the Kubernetes HorizontalPodAutoscaler v2 behavior field for scaleDown stabilizationWindowSeconds?",
+      "expected_is_answerable": false,
+      "predicted_is_answerable": false,
+      "expected_chunk_ids": [],
+      "retrieved_chunk_ids": [
+        "doc_8370fd3819e2944e_c0008_86c46946",
+        "doc_21676d59dabad17a_c0013_cad53851",
+        "doc_8370fd3819e2944e_c0010_d65c065b",
+        "doc_d885962a84a7ddfc_c0006_9497eb6a",
+        "doc_64aaeaf1b57ae169_c0003_3ef16de6"
+      ],
+      "cited_chunk_ids": [],
+      "invalid_cited_chunk_ids": [],
+      "recall_at_5": null,
+      "abstention_correct": true,
+      "latency_ms": 1111.4426000003732,
+      "answer": "The provided context does not contain information about the Kubernetes HorizontalPodAutoscaler v2 behavior field for scaleDown stabilizationWindowSeconds.",
+      "abstention_reason": "The context chunks only discuss FastAPI concepts such as dependencies with yield, background tasks, sub-dependencies, and app deployment, but do not contain any information regarding Kubernetes HorizontalPodAutoscaler v2 or stabilizationWindowSeconds."
+    }
+  ]
+}
