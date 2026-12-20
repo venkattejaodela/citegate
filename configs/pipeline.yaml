@@ -23,6 +23,13 @@ retrieval:
   final_top_k: 5
   chunks_jsonl_path: "data/processed/chunks.jsonl"
 
+reranker:
+  model_name: "BAAI/bge-reranker-base"
+  candidate_top_k: 25
+  top_k: 5
+  min_score_threshold: 0.35
+  batch_size: 16
+
 generation:
   model_name: "gemini-3.5-flash-lite"
   temperature: 0.0

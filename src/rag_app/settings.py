@@ -67,6 +67,18 @@ class RetrievalConfig(BaseModel):
     chunks_jsonl_path: Path = Path("data/processed/chunks.jsonl")
 
 
+class RerankerConfig(BaseModel):
+    """Configuration for cross-encoder reranking."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_name: str = Field(default="BAAI/bge-reranker-base", min_length=1)
+    candidate_top_k: int = Field(default=25, ge=1)
+    top_k: int = Field(default=5, ge=1)
+    min_score_threshold: float = Field(default=0.35, ge=0.0, le=1.0)
+    batch_size: int = Field(default=16, ge=1)
+
+
 class GenerationConfig(BaseModel):
     """Configuration for LLM response generation."""
 
@@ -87,6 +99,7 @@ class PipelineConfig(BaseModel):
     embeddings: EmbeddingsConfig
     vector_store: VectorStoreConfig
     retrieval: RetrievalConfig
+    reranker: RerankerConfig = Field(default_factory=RerankerConfig)
     generation: GenerationConfig
 
 
