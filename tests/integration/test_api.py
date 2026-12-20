@@ -44,6 +44,32 @@ class FakeRetriever:
         return list(self._chunks[:top_k])
 
 
+class FakeReranker:
+    """In-memory mock reranker for offline API integration tests."""
+
+    def __init__(self, score_override: float | None = None) -> None:
+        self._score_override = score_override
+        self.calls: list[tuple[str, int, int | None]] = []
+
+    def rerank(
+        self,
+        query: str,
+        candidates: list[RetrievedChunk],
+        top_k: int | None = None,
+    ) -> list[RetrievedChunk]:
+        self.calls.append((query, len(candidates), top_k))
+        selected = candidates if top_k is None else candidates[:top_k]
+        return [
+            RetrievedChunk(
+                chunk=item.chunk,
+                score=self._score_override if self._score_override is not None else item.score,
+                rank=idx,
+                retriever="reranker",
+            )
+            for idx, item in enumerate(selected, start=1)
+        ]
+
+
 @dataclass
 class _FakeResponse:
     text: str | None = None
@@ -76,7 +102,8 @@ def test_health_endpoint() -> None:
     """GET /health returns 200 OK with status ok."""
     app = create_app(
         settings=load_settings(env_file=None),
-        vector_store=FakeRetriever([]),
+        retriever=FakeRetriever([]),
+        reranker=FakeReranker(),
     )
     client = TestClient(app)
 
@@ -90,6 +117,7 @@ def test_query_answerable_returns_grounded_response() -> None:
     """POST /query returns a validated QueryResponse with citations for answerable queries."""
     chunk = _sample_retrieved_chunk()
     retriever = FakeRetriever([chunk])
+    reranker = FakeReranker()
     expected_answer = GeneratedAnswer(
         answer="Temporary logs must be deleted after 30 days.",
         is_answerable=True,
@@ -109,7 +137,8 @@ def test_query_answerable_returns_grounded_response() -> None:
     llm_client = FakeGenAIClient(expected_answer)
     app = create_app(
         settings=load_settings(env_file=None),
-        vector_store=retriever,
+        retriever=retriever,
+        reranker=reranker,
         llm_client=llm_client,
     )
     client = TestClient(app)
@@ -124,8 +153,10 @@ def test_query_answerable_returns_grounded_response() -> None:
     assert payload.answer.is_answerable is True
     assert payload.answer.claims[0].citations[0].chunk_id == "chunk-001"
     assert len(payload.retrieved_chunks) == 1
+    assert payload.retrieved_chunks[0].retriever == "reranker"
     assert payload.latency_ms >= 0.0
-    assert retriever.calls == [("How long are temporary logs kept?", 3)]
+    assert retriever.calls == [("How long are temporary logs kept?", 25)]
+    assert reranker.calls == [("How long are temporary logs kept?", 1, 3)]
 
     assert len(llm_client.models.calls) == 1
     call = llm_client.models.calls[0]
@@ -142,6 +173,7 @@ def test_query_unanswerable_from_llm_abstention() -> None:
     """POST /query returns an abstention QueryResponse when context is insufficient."""
     chunk = _sample_retrieved_chunk()
     retriever = FakeRetriever([chunk])
+    reranker = FakeReranker()
     abstention = GeneratedAnswer(
         answer="I cannot determine the CEO's favorite color from the provided documents.",
         is_answerable=False,
@@ -151,7 +183,8 @@ def test_query_unanswerable_from_llm_abstention() -> None:
     llm_client = FakeGenAIClient(abstention)
     app = create_app(
         settings=load_settings(env_file=None),
-        vector_store=retriever,
+        retriever=retriever,
+        reranker=reranker,
         llm_client=llm_client,
     )
     client = TestClient(app)
@@ -169,6 +202,7 @@ def test_query_unanswerable_from_llm_abstention() -> None:
 def test_query_unanswerable_short_circuits_when_no_chunks_retrieved() -> None:
     """POST /query abstains without calling Gemini when retrieval returns no chunks."""
     retriever = FakeRetriever([])
+    reranker = FakeReranker()
     unused_answer = GeneratedAnswer(
         answer="Unused",
         is_answerable=False,
@@ -178,7 +212,8 @@ def test_query_unanswerable_short_circuits_when_no_chunks_retrieved() -> None:
     llm_client = FakeGenAIClient(unused_answer)
     app = create_app(
         settings=load_settings(env_file=None),
-        vector_store=retriever,
+        retriever=retriever,
+        reranker=reranker,
         llm_client=llm_client,
     )
     client = TestClient(app)

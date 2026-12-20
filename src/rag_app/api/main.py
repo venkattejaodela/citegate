@@ -3,39 +3,26 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal
 
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
 from rag_app.generation.generator import AnswerGenerator, GenAIClientProtocol
 from rag_app.ingestion.indexer import index_directory
+from rag_app.orchestration.graph import (
+    GeneratorProtocol,
+    RAGPipeline,
+    RerankerProtocol,
+    RetrieverProtocol,
+)
+from rag_app.retrieval.bm25_store import BM25Store
+from rag_app.retrieval.hybrid import HybridRetriever
+from rag_app.retrieval.reranker import CrossEncoderReranker
 from rag_app.retrieval.vector_store import ChromaVectorStore
-from rag_app.schemas.documents import RetrievedChunk
-from rag_app.schemas.generation import GeneratedAnswer, QueryRequest, QueryResponse
+from rag_app.schemas.generation import QueryRequest, QueryResponse
 from rag_app.settings import AppSettings, load_settings
-
-
-class RetrieverProtocol(Protocol):
-    """Interface for dense or hybrid chunk retrieval."""
-
-    def search(self, query: str, top_k: int | None = None) -> list[RetrievedChunk]:
-        """Return top-k retrieved chunks for a query string."""
-        ...
-
-
-class GeneratorProtocol(Protocol):
-    """Interface for grounded answer generation."""
-
-    def generate(
-        self,
-        question: str,
-        retrieved_chunks: Sequence[RetrievedChunk],
-    ) -> GeneratedAnswer:
-        """Generate a schema-validated answer from retrieved chunks."""
-        ...
 
 
 class HealthResponse(BaseModel):
@@ -61,16 +48,24 @@ def create_app(
     *,
     settings: AppSettings | None = None,
     vector_store: RetrieverProtocol | None = None,
+    bm25_store: RetrieverProtocol | None = None,
+    retriever: RetrieverProtocol | None = None,
+    reranker: RerankerProtocol | None = None,
     generator: GeneratorProtocol | None = None,
     llm_client: GenAIClientProtocol | None = None,
+    pipeline: RAGPipeline | None = None,
     config_path: Path | str = Path("configs/pipeline.yaml"),
 ) -> FastAPI:
     """Create and configure the FastAPI application with injectable dependencies."""
     app = FastAPI(title="Production RAG API", version="0.1.0")
     app.state.settings = settings
     app.state.vector_store = vector_store
+    app.state.bm25_store = bm25_store
+    app.state.retriever = retriever
+    app.state.reranker = reranker
     app.state.generator = generator
     app.state.llm_client = llm_client
+    app.state.pipeline = pipeline
     app.state.config_path = Path(config_path)
 
     def _get_settings() -> AppSettings:
@@ -89,6 +84,31 @@ def create_app(
             )
         return app.state.vector_store
 
+    def _get_bm25_store() -> RetrieverProtocol:
+        if app.state.bm25_store is None:
+            cfg = _get_settings().pipeline
+            app.state.bm25_store = BM25Store.from_jsonl(
+                jsonl_path=cfg.retrieval.chunks_jsonl_path,
+                retrieval_config=cfg.retrieval,
+            )
+        return app.state.bm25_store
+
+    def _get_retriever() -> RetrieverProtocol:
+        if app.state.retriever is None:
+            cfg = _get_settings().pipeline
+            app.state.retriever = HybridRetriever(
+                vector_store=_get_vector_store(),
+                bm25_store=_get_bm25_store(),
+                retrieval_config=cfg.retrieval,
+            )
+        return app.state.retriever
+
+    def _get_reranker() -> RerankerProtocol:
+        if app.state.reranker is None:
+            cfg = _get_settings().pipeline
+            app.state.reranker = CrossEncoderReranker(reranker_config=cfg.reranker)
+        return app.state.reranker
+
     def _get_generator() -> GeneratorProtocol:
         if app.state.generator is None:
             app.state.generator = AnswerGenerator(
@@ -96,6 +116,16 @@ def create_app(
                 client=app.state.llm_client,
             )
         return app.state.generator
+
+    def _get_pipeline() -> RAGPipeline:
+        if app.state.pipeline is None:
+            app.state.pipeline = RAGPipeline(
+                retriever=_get_retriever(),
+                reranker=_get_reranker(),
+                generator=_get_generator(),
+                config=_get_settings().pipeline,
+            )
+        return app.state.pipeline
 
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
@@ -120,17 +150,16 @@ def create_app(
 
     @app.post("/query", response_model=QueryResponse)
     def query(request: QueryRequest) -> QueryResponse:
-        """Retrieve relevant chunks and generate a grounded answer."""
+        """Retrieve, rerank, gate, generate, and verify a grounded answer."""
         start = time.perf_counter()
-        retrieved_chunks = _get_vector_store().search(
-            request.query,
-            top_k=request.top_k,
-        )
-        answer = _get_generator().generate(request.query, retrieved_chunks)
+        result = _get_pipeline().run(request.query, top_k=request.top_k)
+        answer = result["final_answer"]
+        if answer is None:
+            raise RuntimeError("RAGPipeline completed without producing a final_answer.")
         latency_ms = (time.perf_counter() - start) * 1000.0
         return QueryResponse(
             answer=answer,
-            retrieved_chunks=retrieved_chunks,
+            retrieved_chunks=result["reranked_chunks"],
             latency_ms=latency_ms,
         )
 
