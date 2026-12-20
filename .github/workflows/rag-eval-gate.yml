@@ -1,0 +1,35 @@
+name: RAG Eval Gate
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen --dev
+
+      - name: Lint with ruff
+        run: uv run ruff check .
+
+      - name: Run offline unit and integration tests
+        run: uv run pytest
+
+      - name: Run evaluation quality gate
+        run: uv run python -m evals.check_gate --report evals/reports/phase2_hybrid.json
