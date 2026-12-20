@@ -155,7 +155,7 @@ def test_query_answerable_returns_grounded_response() -> None:
     assert len(payload.retrieved_chunks) == 1
     assert payload.retrieved_chunks[0].retriever == "reranker"
     assert payload.latency_ms >= 0.0
-    assert retriever.calls == [("How long are temporary logs kept?", 25)]
+    assert retriever.calls == [("How long are temporary logs kept?", 15)]
     assert reranker.calls == [("How long are temporary logs kept?", 1, 3)]
 
     assert len(llm_client.models.calls) == 1
