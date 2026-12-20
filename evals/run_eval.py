@@ -5,9 +5,9 @@ from __future__ import annotations
 import argparse
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from google.genai import errors
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,7 +20,10 @@ from rag_app.retrieval.reranker import CrossEncoderReranker
 from rag_app.retrieval.vector_store import ChromaVectorStore
 from rag_app.schemas.documents import RetrievedChunk
 from rag_app.schemas.generation import GeneratedAnswer
-from rag_app.settings import load_settings
+from rag_app.settings import AppSettings, load_settings
+
+if TYPE_CHECKING:
+    from ragas.dataset_schema import SingleTurnSample
 
 
 class RetrieverProtocol(Protocol):
@@ -92,6 +95,7 @@ class EvalSummary(BaseModel):
     p95_latency_ms: float = Field(ge=0.0)
     evidence_gate_short_circuits: int = Field(default=0, ge=0)
     stage_avg_latencies_ms: dict[str, float] = Field(default_factory=dict)
+    ragas_scores: dict[str, float] | None = None
 
 
 class EvalReport(BaseModel):
@@ -326,6 +330,119 @@ def _build_query_eval_result(
     )
 
 
+class RagasEvalRecord(BaseModel):
+    """Evaluated answerable case paired with retrieved chunk texts for RAGAS."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: str
+    answer: str
+    retrieved_contexts: list[str]
+    reference_answer: str = ""
+    expected_is_answerable: bool = True
+
+
+def build_ragas_samples(
+    records: Sequence[RagasEvalRecord],
+) -> list[SingleTurnSample]:
+    """Build RAGAS SingleTurnSample objects from answerable evaluated cases."""
+    from ragas.dataset_schema import SingleTurnSample
+
+    samples: list[SingleTurnSample] = []
+    for record in records:
+        if not record.expected_is_answerable:
+            continue
+        samples.append(
+            SingleTurnSample(
+                user_input=record.question,
+                response=record.answer,
+                retrieved_contexts=list(record.retrieved_contexts),
+                reference=record.reference_answer,
+            )
+        )
+    return samples
+
+
+def evaluate_with_ragas(
+    samples: Sequence[SingleTurnSample],
+    *,
+    settings: AppSettings | None = None,
+    model_name: str | None = None,
+    llm: Any | None = None,
+) -> dict[str, float]:
+    """Score RAGAS SingleTurnSample objects using Faithfulness and ContextPrecision."""
+    if not samples:
+        return {}
+
+    from google import genai
+    from ragas import EvaluationDataset, evaluate
+    from ragas.llms import llm_factory
+    from ragas.metrics.collections import ContextPrecisionWithReference, Faithfulness
+
+    resolved_llm = llm
+    if resolved_llm is None:
+        resolved_settings = settings or load_settings()
+        resolved_model = model_name or resolved_settings.pipeline.generation.model_name
+        client = genai.Client(api_key=resolved_settings.gemini_api_key)
+        resolved_llm = llm_factory(
+            model=resolved_model,
+            provider="google",
+            client=client,
+        )
+
+    metrics = [
+        Faithfulness(llm=resolved_llm),
+        ContextPrecisionWithReference(llm=resolved_llm),
+    ]
+    dataset = EvaluationDataset(samples=list(samples))
+    ragas_result = evaluate(dataset=dataset, metrics=metrics)
+
+    raw_scores = getattr(ragas_result, "scores", None)
+    if isinstance(raw_scores, list) and raw_scores:
+        metric_totals: dict[str, float] = {}
+        metric_counts: dict[str, int] = {}
+        for row in raw_scores:
+            if not isinstance(row, dict):
+                continue
+            for key, value in row.items():
+                if isinstance(value, (int, float)) and not math.isnan(float(value)):
+                    metric_totals[key] = metric_totals.get(key, 0.0) + float(value)
+                    metric_counts[key] = metric_counts.get(key, 0) + 1
+        return {
+            key: metric_totals[key] / metric_counts[key]
+            for key in sorted(metric_totals)
+            if metric_counts[key] > 0
+        }
+
+    df = ragas_result.to_pandas()
+    averages: dict[str, float] = {}
+    for col in df.select_dtypes(include="number").columns:
+        mean_val = float(df[col].mean())
+        if not math.isnan(mean_val):
+            averages[str(col)] = mean_val
+    return averages
+
+
+def _evaluate_case_with_contexts(
+    case: GoldenCase,
+    retriever: RetrieverProtocol,
+    generator: GeneratorProtocol,
+    top_k: int = 5,
+) -> tuple[QueryEvalResult, list[str]]:
+    """Run baseline retrieval and generation, returning result and chunk texts."""
+    start = time.perf_counter()
+    retrieved_chunks = retriever.search(case.question, top_k=top_k)
+    generated = _generate_with_retry(generator, case.question, retrieved_chunks)
+    latency_ms = (time.perf_counter() - start) * 1000.0
+    result = _build_query_eval_result(
+        case,
+        retrieved_chunks=retrieved_chunks,
+        generated=generated,
+        latency_ms=latency_ms,
+    )
+    return result, [item.chunk.text for item in retrieved_chunks]
+
+
 def evaluate_case(
     case: GoldenCase,
     retriever: RetrieverProtocol,
@@ -333,24 +450,21 @@ def evaluate_case(
     top_k: int = 5,
 ) -> QueryEvalResult:
     """Run baseline retrieval and generation for a single golden case and score it."""
-    start = time.perf_counter()
-    retrieved_chunks = retriever.search(case.question, top_k=top_k)
-    generated = _generate_with_retry(generator, case.question, retrieved_chunks)
-    latency_ms = (time.perf_counter() - start) * 1000.0
-    return _build_query_eval_result(
+    result, _ = _evaluate_case_with_contexts(
         case,
-        retrieved_chunks=retrieved_chunks,
-        generated=generated,
-        latency_ms=latency_ms,
+        retriever=retriever,
+        generator=generator,
+        top_k=top_k,
     )
+    return result
 
 
-def evaluate_case_hybrid(
+def _evaluate_case_hybrid_with_contexts(
     case: GoldenCase,
     pipeline: RAGPipeline,
     top_k: int = 5,
-) -> QueryEvalResult:
-    """Run Phase 2 RAGPipeline for a single golden case and score it."""
+) -> tuple[QueryEvalResult, list[str]]:
+    """Run Phase 2 RAGPipeline, returning result and reranked chunk texts."""
     start = time.perf_counter()
     state = pipeline.run(case.question, top_k=top_k)
     latency_ms = (time.perf_counter() - start) * 1000.0
@@ -359,14 +473,30 @@ def evaluate_case_hybrid(
     if final_answer is None:
         raise RuntimeError("RAGPipeline completed without producing a final_answer.")
 
-    return _build_query_eval_result(
+    reranked = state["reranked_chunks"]
+    result = _build_query_eval_result(
         case,
-        retrieved_chunks=state["reranked_chunks"],
+        retrieved_chunks=reranked,
         generated=final_answer,
         latency_ms=latency_ms,
         evidence_sufficient=state["evidence_sufficient"],
         stage_timings_ms=dict(state["stage_timings_ms"]),
     )
+    return result, [item.chunk.text for item in reranked]
+
+
+def evaluate_case_hybrid(
+    case: GoldenCase,
+    pipeline: RAGPipeline,
+    top_k: int = 5,
+) -> QueryEvalResult:
+    """Run Phase 2 RAGPipeline for a single golden case and score it."""
+    result, _ = _evaluate_case_hybrid_with_contexts(
+        case,
+        pipeline=pipeline,
+        top_k=top_k,
+    )
+    return result
 
 
 def run_evaluation(
@@ -376,10 +506,12 @@ def run_evaluation(
     mode: Literal["baseline", "hybrid"] = "baseline",
     top_k: int | None = None,
     delay_seconds: float = 0.0,
+    with_ragas: bool = False,
     retriever: RetrieverProtocol | None = None,
     reranker: RerankerProtocol | None = None,
     generator: GeneratorProtocol | None = None,
     pipeline: RAGPipeline | None = None,
+    ragas_evaluator: Callable[[Sequence[Any]], dict[str, float]] | None = None,
 ) -> EvalReport:
     """Run the Phase 1 or Phase 2 evaluation pipeline and write the JSON report."""
     if delay_seconds < 0:
@@ -439,11 +571,12 @@ def run_evaluation(
 
     cases = load_golden_dataset(dataset_path)
     results: list[QueryEvalResult] = []
+    ragas_records: list[RagasEvalRecord] = []
     total_cases = len(cases)
     for idx, case in enumerate(cases, start=1):
         if mode == "hybrid":
             assert resolved_pipeline is not None
-            result = evaluate_case_hybrid(
+            result, retrieved_texts = _evaluate_case_hybrid_with_contexts(
                 case,
                 pipeline=resolved_pipeline,
                 top_k=resolved_top_k,
@@ -451,13 +584,23 @@ def run_evaluation(
         else:
             assert resolved_retriever is not None
             assert resolved_generator is not None
-            result = evaluate_case(
+            result, retrieved_texts = _evaluate_case_with_contexts(
                 case,
                 retriever=resolved_retriever,
                 generator=resolved_generator,
                 top_k=resolved_top_k,
             )
         results.append(result)
+        if with_ragas and case.is_answerable:
+            ragas_records.append(
+                RagasEvalRecord(
+                    question=case.question,
+                    answer=result.answer,
+                    retrieved_contexts=retrieved_texts,
+                    reference_answer=case.reference_answer,
+                    expected_is_answerable=case.is_answerable,
+                )
+            )
         print(
             f"[{idx}/{total_cases}] Evaluated: {case.question[:60]} "
             f"(answerable={result.predicted_is_answerable}, {result.latency_ms:.0f}ms)"
@@ -471,6 +614,13 @@ def run_evaluation(
             time.sleep(delay_seconds)
 
     summary = compute_eval_summary(results)
+    if with_ragas:
+        samples = build_ragas_samples(ragas_records)
+        if ragas_evaluator is not None:
+            summary.ragas_scores = ragas_evaluator(samples)
+        else:
+            summary.ragas_scores = evaluate_with_ragas(samples, settings=settings)
+
     report = EvalReport(
         dataset_path=str(dataset_path),
         top_k=resolved_top_k,
@@ -585,6 +735,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Optional path to a baseline JSON report for side-by-side delta comparison.",
     )
+    parser.add_argument(
+        "--with-ragas",
+        action="store_true",
+        default=False,
+        help="Run RAGAS evaluation metrics (Faithfulness, ContextPrecision) on answerable cases.",
+    )
     args = parser.parse_args(argv)
 
     output_path = (
@@ -603,6 +759,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         mode=args.mode,
         top_k=args.top_k,
         delay_seconds=args.delay_seconds,
+        with_ragas=args.with_ragas,
     )
     s = report.summary
     print(
@@ -619,6 +776,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{name}={val:.1f}ms" for name, val in s.stage_avg_latencies_ms.items()
         )
         print(f"Stage avg latencies: {stage_str}")
+
+    if s.ragas_scores:
+        ragas_str = ", ".join(f"{name}={val:.3f}" for name, val in s.ragas_scores.items())
+        print(f"RAGAS scores: {ragas_str}")
 
     if args.compare is not None:
         baseline_report = EvalReport.model_validate_json(

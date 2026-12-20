@@ -40,7 +40,9 @@ select = ["E", "F", "I", "UP", "B"]
 
 [dependency-groups]
 dev = [
+    "datasets>=5.2.0",
     "httpx>=0.29.0",
     "pytest>=9.2.0",
+    "ragas>=0.4.4",
     "ruff>=0.17.8",
 ]
