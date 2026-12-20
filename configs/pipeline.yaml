@@ -17,6 +17,11 @@ vector_store:
 retrieval:
   top_k: 5
   score_threshold: 0.0
+  bm25_top_k: 25
+  dense_top_k: 25
+  rrf_k: 60
+  final_top_k: 5
+  chunks_jsonl_path: "data/processed/chunks.jsonl"
 
 generation:
   model_name: "gemini-3.5-flash-lite"

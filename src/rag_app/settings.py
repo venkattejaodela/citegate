@@ -60,6 +60,11 @@ class RetrievalConfig(BaseModel):
 
     top_k: int = Field(ge=1)
     score_threshold: float
+    bm25_top_k: int = Field(default=25, ge=1)
+    dense_top_k: int = Field(default=25, ge=1)
+    rrf_k: int = Field(default=60, ge=1)
+    final_top_k: int = Field(default=5, ge=1)
+    chunks_jsonl_path: Path = Path("data/processed/chunks.jsonl")
 
 
 class GenerationConfig(BaseModel):
