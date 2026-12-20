@@ -87,6 +87,42 @@ Run the containerized API with persistent `./data` storage and cached HuggingFac
 docker compose up --build
 ```
 
+## MCP Server (AI Agent Integration)
+
+Expose CiteGate's `search_docs` and `ingest_docs` tools plus the `citegate://status` resource to MCP-compatible AI agents (Cursor, Claude Desktop) via [FastMCP](https://gofastmcp.com).
+
+- **Run via stdio (local IDE / desktop agents)**:
+
+```bash
+uv run python -m rag_app.mcp_server
+```
+
+- **Run via HTTP (remote / shared endpoint)**:
+
+```bash
+uv run fastmcp run src/rag_app/mcp_server.py:mcp --transport http --port 8001
+```
+
+- **Claude Desktop / Cursor `mcpServers` config**:
+
+```json
+{
+  "mcpServers": {
+    "citegate": {
+      "command": "uv",
+      "args": [
+        "--directory",
+        "/path/to/production-rag-app",
+        "run",
+        "python",
+        "-m",
+        "rag_app.mcp_server"
+      ]
+    }
+  }
+}
+```
+
 ### 3. Run Offline Tests & Lint
 
 ```bash
@@ -153,6 +189,7 @@ uv run python -m evals.check_gate --report evals/reports/phase2_hybrid.json
 │       │   ├── evaluation.py          # Evaluation schemas
 │       │   ├── generation.py          # Structured answer & citation schemas
 │       │   └── state.py               # LangGraph state schema
+│       ├── mcp_server.py              # FastMCP server (search_docs, ingest_docs, status)
 │       └── settings.py                # Pydantic settings & YAML config loader
 └── tests/
     ├── integration/
