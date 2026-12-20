@@ -19,7 +19,9 @@ from evals.run_eval import (
     compute_percentile,
     compute_query_recall_at_k,
     evaluate_case,
+    format_comparison_table,
     load_golden_dataset,
+    main,
     run_evaluation,
 )
 from rag_app.schemas.documents import DocumentChunk, DocumentMetadata, RetrievedChunk
@@ -351,3 +353,190 @@ def test_run_evaluation_delay_and_progress(
     stdout = capsys.readouterr().out
     assert "[1/2] Evaluated:" in stdout
     assert "[2/2] Evaluated:" in stdout
+
+
+class _StubReranker:
+    def __init__(self, scores_by_id: dict[str, float]) -> None:
+        self._scores_by_id = scores_by_id
+
+    def rerank(
+        self,
+        query: str,
+        candidates: list[RetrievedChunk],
+        top_k: int | None = None,
+    ) -> list[RetrievedChunk]:
+        scored = [
+            RetrievedChunk(
+                chunk=item.chunk,
+                score=self._scores_by_id.get(item.chunk.chunk_id, 0.0),
+                rank=idx,
+                retriever="reranker",
+            )
+            for idx, item in enumerate(candidates, start=1)
+        ]
+        scored.sort(key=lambda item: (-item.score, item.rank, item.chunk.chunk_id))
+        limit = top_k if top_k is not None else len(scored)
+        return [
+            RetrievedChunk(
+                chunk=item.chunk,
+                score=item.score,
+                rank=rank,
+                retriever="reranker",
+            )
+            for rank, item in enumerate(scored[:limit], start=1)
+        ]
+
+
+def test_run_evaluation_hybrid_mode_tracks_short_circuits_and_skips_sleep(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleep_calls: list[float] = []
+    monkeypatch.setattr("evals.run_eval.time.sleep", sleep_calls.append)
+
+    dataset_path = tmp_path / "golden.jsonl"
+    cases = [
+        GoldenCase(question="Q_short_circuit?", is_answerable=False),
+        GoldenCase(
+            question="Q_answerable?",
+            is_answerable=True,
+            expected_chunk_ids=["c1"],
+            reference_answer="Supported.",
+        ),
+        GoldenCase(question="Q_last?", is_answerable=False),
+    ]
+    dataset_path.write_text(
+        "\n".join(c.model_dump_json() for c in cases) + "\n",
+        encoding="utf-8",
+    )
+
+    retriever = _FakeRetriever(
+        {
+            "Q_short_circuit?": [_make_retrieved_chunk("c_low", 1)],
+            "Q_answerable?": [_make_retrieved_chunk("c1", 1)],
+            "Q_last?": [_make_retrieved_chunk("c_low2", 1)],
+        }
+    )
+    reranker = _StubReranker({"c_low": 0.1, "c1": 0.9, "c_low2": 0.1})
+    generator = _FakeGenerator(
+        {
+            "Q_answerable?": GeneratedAnswer(
+                answer="Supported answer.",
+                is_answerable=True,
+                claims=[
+                    Claim(
+                        statement="Supported.",
+                        citations=[Citation(chunk_id="c1", quote="Content for c1")],
+                    )
+                ],
+            )
+        }
+    )
+
+    output_path = tmp_path / "phase2_hybrid.json"
+    report = run_evaluation(
+        dataset_path=dataset_path,
+        output_path=output_path,
+        mode="hybrid",
+        top_k=5,
+        delay_seconds=4.5,
+        retriever=retriever,
+        reranker=reranker,
+        generator=generator,
+    )
+
+    assert report.mode == "hybrid"
+    assert report.summary.total_cases == 3
+    assert report.summary.evidence_gate_short_circuits == 2
+    assert report.summary.recall_at_5 == 1.0
+    assert report.summary.citation_validity_rate == 1.0
+    assert report.summary.abstention_accuracy == 1.0
+    assert set(report.summary.stage_avg_latencies_ms) == {
+        "abstain",
+        "generate",
+        "rerank",
+        "retrieve",
+        "verify_citations",
+    }
+    # Case 1 short-circuited (no sleep), Case 2 called generator (slept), Case 3 is last (no sleep).
+    assert sleep_calls == [4.5]
+
+
+def test_format_comparison_table_and_cli_compare(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    baseline_path = tmp_path / "phase1_baseline.json"
+    baseline_payload = {
+        "dataset_path": "evals/golden_dataset.jsonl",
+        "top_k": 5,
+        "summary": {
+            "total_cases": 15,
+            "answerable_cases": 12,
+            "unanswerable_cases": 3,
+            "recall_at_5": 0.75,
+            "citation_validity_rate": 0.85,
+            "total_citations": 20,
+            "valid_citations": 17,
+            "abstention_accuracy": 0.8,
+            "p50_latency_ms": 500.0,
+            "p95_latency_ms": 900.0,
+        },
+        "results": [],
+    }
+    baseline_path.write_text(json.dumps(baseline_payload), encoding="utf-8")
+
+    hybrid_report = EvalReport(
+        dataset_path="evals/golden_dataset.jsonl",
+        top_k=5,
+        mode="hybrid",
+        summary=compute_eval_summary(
+            [
+                QueryEvalResult(
+                    question="Q1",
+                    expected_is_answerable=True,
+                    predicted_is_answerable=True,
+                    expected_chunk_ids=["c1"],
+                    retrieved_chunk_ids=["c1"],
+                    cited_chunk_ids=["c1"],
+                    invalid_cited_chunk_ids=[],
+                    recall_at_5=1.0,
+                    abstention_correct=True,
+                    latency_ms=400.0,
+                    answer="A1",
+                    evidence_sufficient=True,
+                    stage_timings_ms={"retrieve": 50.0, "rerank": 100.0},
+                )
+            ]
+        ),
+        results=[],
+    )
+
+    baseline_report = EvalReport.model_validate_json(baseline_path.read_text(encoding="utf-8"))
+    table = format_comparison_table(baseline_report, hybrid_report)
+    assert "Phase Comparison" in table
+    assert "Recall@5" in table
+    assert "+0.250" in table
+    assert "+0.150" in table
+    assert "+0.200" in table
+
+    monkeypatch.setattr("evals.run_eval.run_evaluation", lambda **kwargs: hybrid_report)
+    exit_code = main(
+        [
+            "--mode",
+            "hybrid",
+            "--output",
+            str(tmp_path / "phase2.json"),
+            "--compare",
+            str(baseline_path),
+            "--delay-seconds",
+            "0",
+        ]
+    )
+    assert exit_code == 0
+    stdout = capsys.readouterr().out
+    assert "Evaluated 1 cases [hybrid]" in stdout
+    assert "Stage avg latencies:" in stdout
+    assert "Phase Comparison" in stdout
+    assert "+0.250" in stdout

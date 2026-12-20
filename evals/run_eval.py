@@ -1,4 +1,4 @@
-"""Phase 1 baseline evaluation runner and offline metric helpers."""
+"""Phase 1 & Phase 2 evaluation runner, offline metrics, and comparison helpers."""
 
 from __future__ import annotations
 
@@ -7,12 +7,16 @@ import math
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from google.genai import errors
 from pydantic import BaseModel, ConfigDict, Field
 
 from rag_app.generation.generator import AnswerGenerator
+from rag_app.orchestration.graph import RAGPipeline, RerankerProtocol
+from rag_app.retrieval.bm25_store import BM25Store
+from rag_app.retrieval.hybrid import HybridRetriever
+from rag_app.retrieval.reranker import CrossEncoderReranker
 from rag_app.retrieval.vector_store import ChromaVectorStore
 from rag_app.schemas.documents import RetrievedChunk
 from rag_app.schemas.generation import GeneratedAnswer
@@ -67,6 +71,8 @@ class QueryEvalResult(BaseModel):
     latency_ms: float = Field(ge=0.0)
     answer: str
     abstention_reason: str | None = None
+    evidence_sufficient: bool | None = None
+    stage_timings_ms: dict[str, float] = Field(default_factory=dict)
 
 
 class EvalSummary(BaseModel):
@@ -84,6 +90,8 @@ class EvalSummary(BaseModel):
     abstention_accuracy: float = Field(ge=0.0, le=1.0)
     p50_latency_ms: float = Field(ge=0.0)
     p95_latency_ms: float = Field(ge=0.0)
+    evidence_gate_short_circuits: int = Field(default=0, ge=0)
+    stage_avg_latencies_ms: dict[str, float] = Field(default_factory=dict)
 
 
 class EvalReport(BaseModel):
@@ -93,6 +101,7 @@ class EvalReport(BaseModel):
 
     dataset_path: str
     top_k: int = Field(ge=1)
+    mode: Literal["baseline", "hybrid"] = "baseline"
     summary: EvalSummary
     results: list[QueryEvalResult]
 
@@ -170,6 +179,20 @@ def compute_eval_summary(results: Sequence[QueryEvalResult]) -> EvalSummary:
     latencies = [r.latency_ms for r in results]
     p50_latency_ms = compute_percentile(latencies, 50.0)
     p95_latency_ms = compute_percentile(latencies, 95.0)
+    evidence_gate_short_circuits = sum(
+        1 for r in results if r.evidence_sufficient is False
+    )
+
+    stage_totals: dict[str, float] = {}
+    stage_counts: dict[str, int] = {}
+    for r in results:
+        for stage_name, duration_ms in r.stage_timings_ms.items():
+            stage_totals[stage_name] = stage_totals.get(stage_name, 0.0) + duration_ms
+            stage_counts[stage_name] = stage_counts.get(stage_name, 0) + 1
+    stage_avg_latencies_ms = {
+        stage_name: stage_totals[stage_name] / stage_counts[stage_name]
+        for stage_name in sorted(stage_totals)
+    }
 
     return EvalSummary(
         total_cases=total_cases,
@@ -182,6 +205,8 @@ def compute_eval_summary(results: Sequence[QueryEvalResult]) -> EvalSummary:
         abstention_accuracy=abstention_accuracy,
         p50_latency_ms=p50_latency_ms,
         p95_latency_ms=p95_latency_ms,
+        evidence_gate_short_circuits=evidence_gate_short_circuits,
+        stage_avg_latencies_ms=stage_avg_latencies_ms,
     )
 
 
@@ -229,18 +254,44 @@ def _generate_with_retry(
     raise RuntimeError("Unreachable retry loop exit.")  # pragma: no cover
 
 
-def evaluate_case(
-    case: GoldenCase,
-    retriever: RetrieverProtocol,
-    generator: GeneratorProtocol,
-    top_k: int = 5,
-) -> QueryEvalResult:
-    """Run retrieval and generation for a single golden case and score it."""
-    start = time.perf_counter()
-    retrieved_chunks = retriever.search(case.question, top_k=top_k)
-    generated = _generate_with_retry(generator, case.question, retrieved_chunks)
-    latency_ms = (time.perf_counter() - start) * 1000.0
+class _RetryGeneratorAdapter:
+    """Wraps a GeneratorProtocol with transient 429/503 exponential backoff."""
 
+    def __init__(
+        self,
+        generator: GeneratorProtocol,
+        *,
+        max_retries: int = 3,
+        base_backoff_seconds: float = 10.0,
+    ) -> None:
+        self._generator = generator
+        self._max_retries = max_retries
+        self._base_backoff_seconds = base_backoff_seconds
+
+    def generate(
+        self,
+        question: str,
+        retrieved_chunks: Sequence[RetrievedChunk],
+    ) -> GeneratedAnswer:
+        return _generate_with_retry(
+            self._generator,
+            question,
+            retrieved_chunks,
+            max_retries=self._max_retries,
+            base_backoff_seconds=self._base_backoff_seconds,
+        )
+
+
+def _build_query_eval_result(
+    case: GoldenCase,
+    *,
+    retrieved_chunks: Sequence[RetrievedChunk],
+    generated: GeneratedAnswer,
+    latency_ms: float,
+    evidence_sufficient: bool | None = None,
+    stage_timings_ms: dict[str, float] | None = None,
+) -> QueryEvalResult:
+    """Score a single evaluated case and construct QueryEvalResult."""
     retrieved_ids = [item.chunk.chunk_id for item in retrieved_chunks]
     retrieved_id_set = set(retrieved_ids)
 
@@ -270,6 +321,51 @@ def evaluate_case(
         latency_ms=latency_ms,
         answer=generated.answer,
         abstention_reason=generated.abstention_reason,
+        evidence_sufficient=evidence_sufficient,
+        stage_timings_ms=stage_timings_ms or {},
+    )
+
+
+def evaluate_case(
+    case: GoldenCase,
+    retriever: RetrieverProtocol,
+    generator: GeneratorProtocol,
+    top_k: int = 5,
+) -> QueryEvalResult:
+    """Run baseline retrieval and generation for a single golden case and score it."""
+    start = time.perf_counter()
+    retrieved_chunks = retriever.search(case.question, top_k=top_k)
+    generated = _generate_with_retry(generator, case.question, retrieved_chunks)
+    latency_ms = (time.perf_counter() - start) * 1000.0
+    return _build_query_eval_result(
+        case,
+        retrieved_chunks=retrieved_chunks,
+        generated=generated,
+        latency_ms=latency_ms,
+    )
+
+
+def evaluate_case_hybrid(
+    case: GoldenCase,
+    pipeline: RAGPipeline,
+    top_k: int = 5,
+) -> QueryEvalResult:
+    """Run Phase 2 RAGPipeline for a single golden case and score it."""
+    start = time.perf_counter()
+    state = pipeline.run(case.question, top_k=top_k)
+    latency_ms = (time.perf_counter() - start) * 1000.0
+
+    final_answer = state["final_answer"]
+    if final_answer is None:
+        raise RuntimeError("RAGPipeline completed without producing a final_answer.")
+
+    return _build_query_eval_result(
+        case,
+        retrieved_chunks=state["reranked_chunks"],
+        generated=final_answer,
+        latency_ms=latency_ms,
+        evidence_sufficient=state["evidence_sufficient"],
+        stage_timings_ms=dict(state["stage_timings_ms"]),
     )
 
 
@@ -277,53 +373,108 @@ def run_evaluation(
     dataset_path: Path,
     output_path: Path,
     *,
+    mode: Literal["baseline", "hybrid"] = "baseline",
     top_k: int | None = None,
     delay_seconds: float = 0.0,
     retriever: RetrieverProtocol | None = None,
+    reranker: RerankerProtocol | None = None,
     generator: GeneratorProtocol | None = None,
+    pipeline: RAGPipeline | None = None,
 ) -> EvalReport:
-    """Run the Phase 1 evaluation pipeline and write the JSON report."""
+    """Run the Phase 1 or Phase 2 evaluation pipeline and write the JSON report."""
     if delay_seconds < 0:
         raise ValueError("delay_seconds must be non-negative")
 
     settings = load_settings()
     resolved_top_k = top_k if top_k is not None else settings.pipeline.retrieval.top_k
 
-    resolved_retriever: RetrieverProtocol = (
-        retriever
-        if retriever is not None
-        else ChromaVectorStore(
-            persist_directory=settings.pipeline.vector_store.persist_directory,
-            collection_name=settings.pipeline.vector_store.collection_name,
-            embeddings_config=settings.pipeline.embeddings,
-            retrieval_config=settings.pipeline.retrieval,
-        )
-    )
-    resolved_generator: GeneratorProtocol = (
-        generator if generator is not None else AnswerGenerator(settings=settings)
-    )
+    resolved_pipeline: RAGPipeline | None = pipeline
+    resolved_retriever: RetrieverProtocol | None = retriever
+    resolved_generator: GeneratorProtocol | None = generator
+
+    if mode == "hybrid":
+        if resolved_pipeline is None:
+            if resolved_retriever is None:
+                dense_store = ChromaVectorStore(
+                    persist_directory=settings.pipeline.vector_store.persist_directory,
+                    collection_name=settings.pipeline.vector_store.collection_name,
+                    embeddings_config=settings.pipeline.embeddings,
+                    retrieval_config=settings.pipeline.retrieval,
+                )
+                bm25_store = BM25Store.from_jsonl(
+                    jsonl_path=settings.pipeline.retrieval.chunks_jsonl_path,
+                    retrieval_config=settings.pipeline.retrieval,
+                )
+                resolved_retriever = HybridRetriever(
+                    vector_store=dense_store,
+                    bm25_store=bm25_store,
+                    retrieval_config=settings.pipeline.retrieval,
+                )
+            resolved_reranker: RerankerProtocol = (
+                reranker
+                if reranker is not None
+                else CrossEncoderReranker(reranker_config=settings.pipeline.reranker)
+            )
+            base_generator: GeneratorProtocol = (
+                resolved_generator
+                if resolved_generator is not None
+                else AnswerGenerator(settings=settings)
+            )
+            resolved_pipeline = RAGPipeline(
+                retriever=resolved_retriever,
+                reranker=resolved_reranker,
+                generator=_RetryGeneratorAdapter(base_generator),
+                config=settings.pipeline,
+            )
+    else:
+        if resolved_retriever is None:
+            resolved_retriever = ChromaVectorStore(
+                persist_directory=settings.pipeline.vector_store.persist_directory,
+                collection_name=settings.pipeline.vector_store.collection_name,
+                embeddings_config=settings.pipeline.embeddings,
+                retrieval_config=settings.pipeline.retrieval,
+            )
+        if resolved_generator is None:
+            resolved_generator = AnswerGenerator(settings=settings)
 
     cases = load_golden_dataset(dataset_path)
     results: list[QueryEvalResult] = []
     total_cases = len(cases)
     for idx, case in enumerate(cases, start=1):
-        result = evaluate_case(
-            case,
-            retriever=resolved_retriever,
-            generator=resolved_generator,
-            top_k=resolved_top_k,
-        )
+        if mode == "hybrid":
+            assert resolved_pipeline is not None
+            result = evaluate_case_hybrid(
+                case,
+                pipeline=resolved_pipeline,
+                top_k=resolved_top_k,
+            )
+        else:
+            assert resolved_retriever is not None
+            assert resolved_generator is not None
+            result = evaluate_case(
+                case,
+                retriever=resolved_retriever,
+                generator=resolved_generator,
+                top_k=resolved_top_k,
+            )
         results.append(result)
         print(
             f"[{idx}/{total_cases}] Evaluated: {case.question[:60]} "
             f"(answerable={result.predicted_is_answerable}, {result.latency_ms:.0f}ms)"
         )
-        if delay_seconds > 0 and idx < total_cases:
+        should_sleep = (
+            delay_seconds > 0
+            and idx < total_cases
+            and result.evidence_sufficient is not False
+        )
+        if should_sleep:
             time.sleep(delay_seconds)
+
     summary = compute_eval_summary(results)
     report = EvalReport(
         dataset_path=str(dataset_path),
         top_k=resolved_top_k,
+        mode=mode,
         summary=summary,
         results=results,
     )
@@ -333,9 +484,74 @@ def run_evaluation(
     return report
 
 
+def format_comparison_table(baseline: EvalReport, current: EvalReport) -> str:
+    """Format a side-by-side Phase 1 vs. Phase 2 comparison table."""
+    b = baseline.summary
+    c = current.summary
+    rows: list[tuple[str, str, str, str]] = [
+        (
+            "Recall@5",
+            f"{b.recall_at_5:.3f}",
+            f"{c.recall_at_5:.3f}",
+            f"{c.recall_at_5 - b.recall_at_5:+.3f}",
+        ),
+        (
+            "Citation Validity",
+            f"{b.citation_validity_rate:.3f}",
+            f"{c.citation_validity_rate:.3f}",
+            f"{c.citation_validity_rate - b.citation_validity_rate:+.3f}",
+        ),
+        (
+            "Abstention Accuracy",
+            f"{b.abstention_accuracy:.3f}",
+            f"{c.abstention_accuracy:.3f}",
+            f"{c.abstention_accuracy - b.abstention_accuracy:+.3f}",
+        ),
+        (
+            "p50 Latency (ms)",
+            f"{b.p50_latency_ms:.1f}",
+            f"{c.p50_latency_ms:.1f}",
+            f"{c.p50_latency_ms - b.p50_latency_ms:+.1f}",
+        ),
+        (
+            "p95 Latency (ms)",
+            f"{b.p95_latency_ms:.1f}",
+            f"{c.p95_latency_ms:.1f}",
+            f"{c.p95_latency_ms - b.p95_latency_ms:+.1f}",
+        ),
+        (
+            "Gate Short-Circuits",
+            f"{b.evidence_gate_short_circuits}",
+            f"{c.evidence_gate_short_circuits}",
+            f"{c.evidence_gate_short_circuits - b.evidence_gate_short_circuits:+d}",
+        ),
+    ]
+    header = (
+        f"{'Metric':<22} | {baseline.mode:<10} | {current.mode:<10} | {'Delta':>10}"
+    )
+    divider = "-" * len(header)
+    lines = [
+        "",
+        "Phase Comparison",
+        divider,
+        header,
+        divider,
+    ]
+    for metric, base_val, curr_val, delta in rows:
+        lines.append(f"{metric:<22} | {base_val:>10} | {curr_val:>10} | {delta:>10}")
+    lines.append(divider)
+    return "\n".join(lines)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entrypoint for Phase 1 baseline evaluation."""
-    parser = argparse.ArgumentParser(description="Run Phase 1 RAG baseline evaluation.")
+    """CLI entrypoint for Phase 1 & Phase 2 RAG evaluation."""
+    parser = argparse.ArgumentParser(description="Run RAG evaluation benchmark.")
+    parser.add_argument(
+        "--mode",
+        choices=["baseline", "hybrid"],
+        default="hybrid",
+        help="Evaluation mode: 'baseline' (Phase 1 dense) or 'hybrid' (Phase 2 pipeline).",
+    )
     parser.add_argument(
         "--dataset",
         type=Path,
@@ -345,8 +561,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("evals/reports/phase1_baseline.json"),
-        help="Path to write the JSON evaluation report.",
+        default=None,
+        help=(
+            "Path to write the JSON evaluation report "
+            "(defaults to evals/reports/phase2_hybrid.json or phase1_baseline.json)."
+        ),
     )
     parser.add_argument(
         "--top-k",
@@ -358,25 +577,55 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--delay-seconds",
         type=float,
         default=4.5,
-        help="Seconds to pause between queries (default: 4.5 for Gemini Free Tier 15 RPM).",
+        help="Seconds to pause between LLM calls (default: 4.5 for Gemini Free Tier 15 RPM).",
+    )
+    parser.add_argument(
+        "--compare",
+        type=Path,
+        default=None,
+        help="Optional path to a baseline JSON report for side-by-side delta comparison.",
     )
     args = parser.parse_args(argv)
 
+    output_path = (
+        args.output
+        if args.output is not None
+        else Path(
+            "evals/reports/phase2_hybrid.json"
+            if args.mode == "hybrid"
+            else "evals/reports/phase1_baseline.json"
+        )
+    )
+
     report = run_evaluation(
         dataset_path=args.dataset,
-        output_path=args.output,
+        output_path=output_path,
+        mode=args.mode,
         top_k=args.top_k,
         delay_seconds=args.delay_seconds,
     )
     s = report.summary
     print(
-        f"Evaluated {s.total_cases} cases "
+        f"Evaluated {s.total_cases} cases [{report.mode}] "
         f"(answerable={s.answerable_cases}, unanswerable={s.unanswerable_cases}): "
         f"recall@5={s.recall_at_5:.3f}, "
         f"citation_validity={s.citation_validity_rate:.3f}, "
         f"abstention_accuracy={s.abstention_accuracy:.3f}, "
+        f"gate_short_circuits={s.evidence_gate_short_circuits}, "
         f"p50={s.p50_latency_ms:.1f}ms, p95={s.p95_latency_ms:.1f}ms"
     )
+    if s.stage_avg_latencies_ms:
+        stage_str = ", ".join(
+            f"{name}={val:.1f}ms" for name, val in s.stage_avg_latencies_ms.items()
+        )
+        print(f"Stage avg latencies: {stage_str}")
+
+    if args.compare is not None:
+        baseline_report = EvalReport.model_validate_json(
+            args.compare.read_text(encoding="utf-8")
+        )
+        print(format_comparison_table(baseline_report, report))
+
     return 0
 
 
