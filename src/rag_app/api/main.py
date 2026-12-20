@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from rag_app.generation.generator import AnswerGenerator, GenAIClientProtocol
@@ -127,6 +128,12 @@ def create_app(
             )
         return app.state.pipeline
 
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        """Serve the RAG Developer Inspector UI."""
+        static_index = Path(__file__).resolve().parent / "static" / "index.html"
+        return FileResponse(static_index, media_type="text/html")
+
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         """Return service health status."""
@@ -157,10 +164,17 @@ def create_app(
         if answer is None:
             raise RuntimeError("RAGPipeline completed without producing a final_answer.")
         latency_ms = (time.perf_counter() - start) * 1000.0
+        verification_result = result.get("verification_result")
+        verification_valid = (
+            verification_result.is_valid if verification_result is not None else True
+        )
         return QueryResponse(
             answer=answer,
             retrieved_chunks=result["reranked_chunks"],
             latency_ms=latency_ms,
+            evidence_sufficient=bool(result.get("evidence_sufficient", False)),
+            stage_timings_ms=dict(result.get("stage_timings_ms", {})),
+            verification_valid=verification_valid,
         )
 
     return app

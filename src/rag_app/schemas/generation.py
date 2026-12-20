@@ -73,3 +73,6 @@ class QueryResponse(BaseModel):
     answer: GeneratedAnswer
     retrieved_chunks: list[RetrievedChunk] = Field(default_factory=list)
     latency_ms: float = Field(ge=0.0)
+    evidence_sufficient: bool = True
+    stage_timings_ms: dict[str, float] = Field(default_factory=dict)
+    verification_valid: bool = True

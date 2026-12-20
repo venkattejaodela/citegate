@@ -1,0 +1,1034 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RAG Pipeline Inspector</title>
+  <style>
+    :root {
+      --bg-canvas: #0d1117;
+      --bg-surface: #161b22;
+      --bg-elevated: #1c2128;
+      --bg-hover: #21262d;
+      --border: #30363d;
+      --border-muted: #21262d;
+      --text-primary: #e6edf3;
+      --text-secondary: #8b949e;
+      --text-muted: #6e7681;
+      --emerald: #3fb950;
+      --emerald-bg: rgba(46, 160, 67, 0.14);
+      --emerald-border: rgba(63, 185, 80, 0.45);
+      --amber: #d29922;
+      --amber-bg: rgba(210, 153, 34, 0.14);
+      --amber-border: rgba(210, 153, 34, 0.45);
+      --crimson: #f85149;
+      --crimson-bg: rgba(248, 81, 73, 0.14);
+      --crimson-border: rgba(248, 81, 73, 0.45);
+      --accent-blue: #58a6ff;
+      --accent-blue-bg: rgba(88, 166, 255, 0.12);
+      --accent-blue-border: rgba(88, 166, 255, 0.4);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* Top Bar */
+    .topbar {
+      background-color: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .topbar-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-primary);
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-canvas);
+      border-radius: 3px;
+      white-space: nowrap;
+    }
+
+    .query-input {
+      flex: 1;
+      height: 32px;
+      background-color: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      color: var(--text-primary);
+      padding: 0 10px;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      outline: none;
+    }
+
+    .query-input:focus {
+      border-color: var(--accent-blue);
+    }
+
+    .query-input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .topk-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .topk-select {
+      height: 32px;
+      background-color: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      color: var(--text-primary);
+      padding: 0 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      outline: none;
+      cursor: pointer;
+    }
+
+    .topk-select:focus {
+      border-color: var(--accent-blue);
+    }
+
+    .run-btn {
+      height: 32px;
+      padding: 0 14px;
+      background-color: #238636;
+      border: 1px solid rgba(240, 246, 252, 0.12);
+      border-radius: 3px;
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .run-btn:hover:not(:disabled) {
+      background-color: #2ea043;
+    }
+
+    .run-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .spinner {
+      width: 12px;
+      height: 12px;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+      border-top-color: #ffffff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      display: none;
+    }
+
+    .run-btn.loading .spinner {
+      display: inline-block;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .presets-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .presets-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .preset-btn {
+      background-color: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      color: var(--text-secondary);
+      padding: 3px 9px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      cursor: pointer;
+      transition: border-color 0.12s, color 0.12s, background-color 0.12s;
+    }
+
+    .preset-btn:hover {
+      border-color: var(--text-secondary);
+      color: var(--text-primary);
+      background-color: var(--bg-hover);
+    }
+
+    /* Trace Strip */
+    .trace-strip {
+      background-color: var(--bg-canvas);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .trace-stages {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .stage-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border: 1px solid var(--border);
+      background-color: var(--bg-surface);
+      border-radius: 3px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .stage-pill.active {
+      border-color: var(--border);
+      color: var(--text-primary);
+    }
+
+    .stage-pill.skipped {
+      opacity: 0.45;
+      border-style: dashed;
+    }
+
+    .stage-pill.short-circuit {
+      border-color: var(--amber-border);
+      background-color: var(--amber-bg);
+      color: var(--amber);
+    }
+
+    .stage-ms {
+      color: var(--text-muted);
+    }
+
+    .stage-pill.active .stage-ms {
+      color: var(--accent-blue);
+    }
+
+    .stage-arrow {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .trace-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .status-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 3px;
+      border: 1px solid var(--border);
+      background-color: var(--bg-surface);
+      color: var(--text-secondary);
+      letter-spacing: 0.03em;
+    }
+
+    .status-badge.pass {
+      color: var(--emerald);
+      background-color: var(--emerald-bg);
+      border-color: var(--emerald-border);
+    }
+
+    .status-badge.warn {
+      color: var(--amber);
+      background-color: var(--amber-bg);
+      border-color: var(--amber-border);
+    }
+
+    .status-badge.fail {
+      color: var(--crimson);
+      background-color: var(--crimson-bg);
+      border-color: var(--crimson-border);
+    }
+
+    /* Error Banner */
+    .error-banner {
+      display: none;
+      margin: 12px 16px 0;
+      padding: 10px 12px;
+      background-color: var(--crimson-bg);
+      border: 1px solid var(--crimson-border);
+      border-radius: 3px;
+      color: var(--crimson);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+
+    .error-banner.visible {
+      display: block;
+    }
+
+    /* Split Pane */
+    .split-main {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .pane {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .pane-left {
+      border-right: 1px solid var(--border);
+    }
+
+    .pane-header {
+      padding: 8px 16px;
+      background-color: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .pane-title {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+    }
+
+    .pane-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .pane-body {
+      padding: 16px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .empty-state {
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 24px;
+      border: 1px dashed var(--border);
+      border-radius: 3px;
+      text-align: center;
+    }
+
+    /* Answer & Abstention */
+    .answer-box {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 14px;
+    }
+
+    .answer-box.abstained {
+      border-color: var(--amber-border);
+      background-color: var(--amber-bg);
+    }
+
+    .abstention-header {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--amber);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 6px;
+    }
+
+    .answer-text {
+      color: var(--text-primary);
+      font-size: 14px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+    }
+
+    .abstention-reason {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--amber-border);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--amber);
+    }
+
+    /* Claims */
+    .claims-section-title {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+      margin-top: 4px;
+    }
+
+    .claim-card {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .claim-statement {
+      color: var(--text-primary);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .claim-citations {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .citation-btn {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 3px;
+      border: 1px solid var(--accent-blue-border);
+      background-color: var(--accent-blue-bg);
+      color: var(--accent-blue);
+      cursor: pointer;
+      transition: background-color 0.12s, border-color 0.12s;
+    }
+
+    .citation-btn:hover {
+      background-color: rgba(88, 166, 255, 0.22);
+      border-color: var(--accent-blue);
+    }
+
+    .citation-btn.active {
+      background-color: var(--emerald-bg);
+      border-color: var(--emerald-border);
+      color: var(--emerald);
+    }
+
+    /* Chunk Cards */
+    .chunk-card {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    .chunk-card.highlighted {
+      border-color: var(--emerald);
+      box-shadow: 0 0 0 1px var(--emerald);
+    }
+
+    .chunk-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .chunk-id-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent-blue);
+      background-color: var(--bg-canvas);
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 3px;
+    }
+
+    .chunk-score-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .score-bar-track {
+      width: 72px;
+      height: 6px;
+      background-color: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .score-bar-fill {
+      height: 100%;
+      background-color: var(--emerald);
+    }
+
+    .score-bar-fill.low {
+      background-color: var(--amber);
+    }
+
+    .chunk-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      border-bottom: 1px solid var(--border-muted);
+      padding-bottom: 6px;
+    }
+
+    .chunk-text {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--text-primary);
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0;
+    }
+
+    mark.quote-highlight {
+      background-color: rgba(210, 153, 34, 0.35);
+      color: #ffffff;
+      padding: 1px 2px;
+      border-radius: 2px;
+      border-bottom: 1px solid var(--amber);
+    }
+
+    @media (max-width: 900px) {
+      .app-shell {
+        height: auto;
+        overflow: auto;
+      }
+      .split-main {
+        grid-template-columns: 1fr;
+      }
+      .pane-left {
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-row">
+        <span class="brand">RAG // INSPECTOR</span>
+        <input
+          id="queryInput"
+          class="query-input"
+          type="text"
+          placeholder="Enter a documentation query..."
+          autocomplete="off"
+        />
+        <label class="topk-group" for="topKSelect">
+          top_k
+          <select id="topKSelect" class="topk-select">
+            <option value="3">3</option>
+            <option value="5" selected>5</option>
+            <option value="8">8</option>
+            <option value="10">10</option>
+          </select>
+        </label>
+        <button id="runBtn" class="run-btn" type="button">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="runBtnText">Run Query</span>
+        </button>
+      </div>
+      <div class="presets-row">
+        <span class="presets-label">Presets:</span>
+        <button
+          class="preset-btn"
+          type="button"
+          data-query="Why should you raise HTTPException instead of returning it in FastAPI?"
+        >
+          1. Factual FastAPI
+        </button>
+        <button
+          class="preset-btn"
+          type="button"
+          data-query="What does setting response_model_exclude_unset=True do on a FastAPI path operation?"
+        >
+          2. Exact-Symbol BM25
+        </button>
+        <button
+          class="preset-btn"
+          type="button"
+          data-query="How do I configure Kubernetes HorizontalPodAutoscaler for Django Celery workers?"
+        >
+          3. Unanswerable Trap (K8s/Django)
+        </button>
+      </div>
+    </header>
+
+    <section class="trace-strip" aria-label="Pipeline Trace">
+      <div class="trace-stages" id="traceStages">
+        <span class="stage-pill">Retrieve <span class="stage-ms">-- ms</span></span>
+        <span class="stage-arrow">-&gt;</span>
+        <span class="stage-pill">Rerank <span class="stage-ms">-- ms</span></span>
+        <span class="stage-arrow">-&gt;</span>
+        <span class="stage-pill">Evidence Gate</span>
+        <span class="stage-arrow">-&gt;</span>
+        <span class="stage-pill">Generate <span class="stage-ms">-- ms</span></span>
+        <span class="stage-arrow">-&gt;</span>
+        <span class="stage-pill">Verify <span class="stage-ms">-- ms</span></span>
+      </div>
+      <div class="trace-badges" id="traceBadges">
+        <span class="status-badge" id="gateBadge">EVIDENCE GATE: IDLE</span>
+        <span class="status-badge" id="citationsBadge">CITATIONS: IDLE</span>
+        <span class="status-badge" id="totalLatencyBadge">TOTAL: -- ms</span>
+      </div>
+    </section>
+
+    <div id="errorBanner" class="error-banner" role="alert"></div>
+
+    <main class="split-main">
+      <section class="pane pane-left" aria-label="Answer and Claims">
+        <div class="pane-header">
+          <span class="pane-title">Answer &amp; Claims</span>
+          <span class="pane-meta" id="answerMeta">0 claims</span>
+        </div>
+        <div class="pane-body" id="answerPane">
+          <div class="empty-state">Run a query or select a preset above to inspect grounded generation.</div>
+        </div>
+      </section>
+
+      <section class="pane pane-right" aria-label="Retrieved Evidence Inspector">
+        <div class="pane-header">
+          <span class="pane-title">Retrieved Evidence Inspector</span>
+          <span class="pane-meta" id="evidenceMeta">0 chunks</span>
+        </div>
+        <div class="pane-body" id="evidencePane">
+          <div class="empty-state">Reranked evidence chunks and scores will appear here.</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const queryInput = document.getElementById("queryInput");
+    const topKSelect = document.getElementById("topKSelect");
+    const runBtn = document.getElementById("runBtn");
+    const runBtnText = document.getElementById("runBtnText");
+    const errorBanner = document.getElementById("errorBanner");
+    const traceStages = document.getElementById("traceStages");
+    const gateBadge = document.getElementById("gateBadge");
+    const citationsBadge = document.getElementById("citationsBadge");
+    const totalLatencyBadge = document.getElementById("totalLatencyBadge");
+    const answerPane = document.getElementById("answerPane");
+    const answerMeta = document.getElementById("answerMeta");
+    const evidencePane = document.getElementById("evidencePane");
+    const evidenceMeta = document.getElementById("evidenceMeta");
+
+    let currentChunks = [];
+
+    function setLoading(isLoading) {
+      runBtn.disabled = isLoading;
+      runBtn.classList.toggle("loading", isLoading);
+      runBtnText.textContent = isLoading ? "Running..." : "Run Query";
+    }
+
+    function showError(message) {
+      errorBanner.textContent = message;
+      errorBanner.classList.add("visible");
+    }
+
+    function clearError() {
+      errorBanner.textContent = "";
+      errorBanner.classList.remove("visible");
+    }
+
+    function formatMs(val) {
+      if (typeof val !== "number" || Number.isNaN(val)) return "-- ms";
+      return `${val.toFixed(1)} ms`;
+    }
+
+    function scoreToPercent(score) {
+      if (typeof score !== "number" || Number.isNaN(score)) return 0;
+      if (score >= 0 && score <= 1) return Math.round(score * 100);
+      const sigmoid = 1 / (1 + Math.exp(-score));
+      return Math.round(sigmoid * 100);
+    }
+
+    function renderTrace(data) {
+      const timings = data.stage_timings_ms || {};
+      const passedGate = Boolean(data.evidence_sufficient);
+
+      const pill = (label, msVal, cls = "") => {
+        const msHtml = msVal !== undefined ? `<span class="stage-ms">${formatMs(msVal)}</span>` : "";
+        return `<span class="stage-pill ${cls}">${label} ${msHtml}</span>`;
+      };
+
+      const parts = [
+        pill("Retrieve", timings.retrieve, timings.retrieve !== undefined ? "active" : ""),
+        `<span class="stage-arrow">-&gt;</span>`,
+        pill("Rerank", timings.rerank, timings.rerank !== undefined ? "active" : ""),
+        `<span class="stage-arrow">-&gt;</span>`,
+        pill("Evidence Gate", undefined, passedGate ? "active" : "short-circuit"),
+        `<span class="stage-arrow">-&gt;</span>`,
+        passedGate
+          ? pill("Generate", timings.generate, "active")
+          : pill("Generate", undefined, "skipped"),
+        `<span class="stage-arrow">-&gt;</span>`,
+        passedGate
+          ? pill("Verify", timings.verify_citations, "active")
+          : pill("Abstain", timings.abstain, "short-circuit"),
+      ];
+      traceStages.innerHTML = parts.join("");
+
+      gateBadge.className = `status-badge ${passedGate ? "pass" : "warn"}`;
+      gateBadge.textContent = passedGate ? "EVIDENCE GATE: PASS" : "EVIDENCE GATE: SHORT-CIRCUITED";
+
+      if (!passedGate) {
+        citationsBadge.className = "status-badge warn";
+        citationsBadge.textContent = "CITATIONS: SKIPPED";
+      } else if (data.verification_valid) {
+        citationsBadge.className = "status-badge pass";
+        citationsBadge.textContent = "CITATIONS: VERIFIED";
+      } else {
+        citationsBadge.className = "status-badge fail";
+        citationsBadge.textContent = "CITATIONS: FAILED";
+      }
+
+      totalLatencyBadge.className = "status-badge";
+      totalLatencyBadge.textContent = `TOTAL: ${formatMs(data.latency_ms)}`;
+    }
+
+    function renderAnswerAndClaims(data) {
+      answerPane.innerHTML = "";
+      const ans = data.answer;
+      const claims = Array.isArray(ans.claims) ? ans.claims : [];
+      answerMeta.textContent = `${claims.length} claim${claims.length === 1 ? "" : "s"}`;
+
+      const answerBox = document.createElement("div");
+      answerBox.className = `answer-box${ans.is_answerable ? "" : " abstained"}`;
+
+      if (!ans.is_answerable) {
+        const header = document.createElement("div");
+        header.className = "abstention-header";
+        header.textContent = "Abstention Triggered";
+        answerBox.appendChild(header);
+      }
+
+      const answerText = document.createElement("div");
+      answerText.className = "answer-text";
+      answerText.textContent = ans.answer;
+      answerBox.appendChild(answerText);
+
+      if (!ans.is_answerable && ans.abstention_reason) {
+        const reason = document.createElement("div");
+        reason.className = "abstention-reason";
+        reason.textContent = `Reason: ${ans.abstention_reason}`;
+        answerBox.appendChild(reason);
+      }
+
+      answerPane.appendChild(answerBox);
+
+      if (claims.length > 0) {
+        const claimsTitle = document.createElement("div");
+        claimsTitle.className = "claims-section-title";
+        claimsTitle.textContent = "Verified Claims";
+        answerPane.appendChild(claimsTitle);
+
+        claims.forEach((claim) => {
+          const card = document.createElement("div");
+          card.className = "claim-card";
+
+          const stmt = document.createElement("div");
+          stmt.className = "claim-statement";
+          stmt.textContent = claim.statement;
+          card.appendChild(stmt);
+
+          const citesWrap = document.createElement("div");
+          citesWrap.className = "claim-citations";
+
+          (claim.citations || []).forEach((citation) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "citation-btn";
+            btn.textContent = `[${citation.chunk_id}]`;
+            if (citation.quote) {
+              btn.title = `Quote: "${citation.quote}"`;
+            }
+            btn.addEventListener("click", () => {
+              document.querySelectorAll(".citation-btn.active").forEach((el) => {
+                el.classList.remove("active");
+              });
+              btn.classList.add("active");
+              focusChunk(citation.chunk_id, citation.quote || "");
+            });
+            citesWrap.appendChild(btn);
+          });
+
+          card.appendChild(citesWrap);
+          answerPane.appendChild(card);
+        });
+      }
+    }
+
+    function setHighlightedText(container, fullText, quote) {
+      container.innerHTML = "";
+      if (!quote || !quote.trim()) {
+        container.textContent = fullText;
+        return;
+      }
+
+      const lowerFull = fullText.toLowerCase();
+      const lowerQuote = quote.trim().toLowerCase();
+      const idx = lowerFull.indexOf(lowerQuote);
+
+      if (idx === -1) {
+        container.textContent = fullText;
+        return;
+      }
+
+      const before = fullText.slice(0, idx);
+      const match = fullText.slice(idx, idx + quote.trim().length);
+      const after = fullText.slice(idx + quote.trim().length);
+
+      if (before) container.appendChild(document.createTextNode(before));
+      const mark = document.createElement("mark");
+      mark.className = "quote-highlight";
+      mark.textContent = match;
+      container.appendChild(mark);
+      if (after) container.appendChild(document.createTextNode(after));
+    }
+
+    function renderChunks(chunks, activeChunkId = null, activeQuote = "") {
+      evidencePane.innerHTML = "";
+      evidenceMeta.textContent = `${chunks.length} chunk${chunks.length === 1 ? "" : "s"}`;
+
+      if (chunks.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = "No chunks retrieved.";
+        evidencePane.appendChild(empty);
+        return;
+      }
+
+      chunks.forEach((item) => {
+        const { chunk, score, rank } = item;
+        const meta = chunk.metadata || {};
+        const isTarget = activeChunkId && chunk.chunk_id === activeChunkId;
+
+        const card = document.createElement("article");
+        card.className = `chunk-card${isTarget ? " highlighted" : ""}`;
+        card.dataset.chunkId = chunk.chunk_id;
+
+        const header = document.createElement("div");
+        header.className = "chunk-header";
+
+        const idTag = document.createElement("span");
+        idTag.className = "chunk-id-tag";
+        idTag.textContent = `#${rank} ${chunk.chunk_id}`;
+        header.appendChild(idTag);
+
+        const scoreWrap = document.createElement("div");
+        scoreWrap.className = "chunk-score-wrap";
+
+        const pct = scoreToPercent(score);
+        const track = document.createElement("div");
+        track.className = "score-bar-track";
+        const fill = document.createElement("div");
+        fill.className = `score-bar-fill${pct < 35 ? " low" : ""}`;
+        fill.style.width = `${pct}%`;
+        track.appendChild(fill);
+
+        const scoreLabel = document.createElement("span");
+        scoreLabel.textContent = `score: ${typeof score === "number" ? score.toFixed(4) : score}`;
+
+        scoreWrap.appendChild(track);
+        scoreWrap.appendChild(scoreLabel);
+        header.appendChild(scoreWrap);
+        card.appendChild(header);
+
+        const metaRow = document.createElement("div");
+        metaRow.className = "chunk-meta-row";
+
+        const sourceSpan = document.createElement("span");
+        sourceSpan.textContent = `source: ${meta.source_path || "unknown"}`;
+        metaRow.appendChild(sourceSpan);
+
+        if (meta.section_heading) {
+          const secSpan = document.createElement("span");
+          secSpan.textContent = `section: ${meta.section_heading}`;
+          metaRow.appendChild(secSpan);
+        }
+
+        if (meta.page_number) {
+          const pageSpan = document.createElement("span");
+          pageSpan.textContent = `p.${meta.page_number}`;
+          metaRow.appendChild(pageSpan);
+        }
+
+        card.appendChild(metaRow);
+
+        const textPre = document.createElement("pre");
+        textPre.className = "chunk-text";
+        setHighlightedText(textPre, chunk.text, isTarget ? activeQuote : "");
+        card.appendChild(textPre);
+
+        evidencePane.appendChild(card);
+      });
+    }
+
+    function focusChunk(chunkId, quote) {
+      renderChunks(currentChunks, chunkId, quote);
+      const target = evidencePane.querySelector(`[data-chunk-id="${CSS.escape(chunkId)}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+
+    async function runQuery() {
+      const query = queryInput.value.trim();
+      if (!query) {
+        showError("Query cannot be empty.");
+        queryInput.focus();
+        return;
+      }
+
+      clearError();
+      setLoading(true);
+
+      try {
+        const response = await fetch("/query", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query,
+            top_k: Number(topKSelect.value),
+          }),
+        });
+
+        if (!response.ok) {
+          let detail = `HTTP ${response.status} ${response.statusText}`;
+          try {
+            const errJson = await response.json();
+            if (errJson && errJson.detail) {
+              detail = typeof errJson.detail === "string"
+                ? errJson.detail
+                : JSON.stringify(errJson.detail);
+            }
+          } catch (_) {
+            // Keep default HTTP status message.
+          }
+          throw new Error(detail);
+        }
+
+        const data = await response.json();
+        currentChunks = Array.isArray(data.retrieved_chunks) ? data.retrieved_chunks : [];
+        renderTrace(data);
+        renderAnswerAndClaims(data);
+        renderChunks(currentChunks);
+      } catch (err) {
+        showError(`Query failed: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    runBtn.addEventListener("click", runQuery);
+    queryInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        runQuery();
+      }
+    });
+
+    document.querySelectorAll(".preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        queryInput.value = btn.dataset.query || "";
+        runQuery();
+      });
+    });
+  </script>
+</body>
+</html>
+
+

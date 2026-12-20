@@ -98,6 +98,22 @@ class FakeGenAIClient:
         self.models = _FakeModelsNamespace(answer)
 
 
+def test_root_serves_inspector_html() -> None:
+    """GET / returns 200 with the dark-mode RAG Inspector HTML page."""
+    app = create_app(
+        settings=load_settings(env_file=None),
+        retriever=FakeRetriever([]),
+        reranker=FakeReranker(),
+    )
+    client = TestClient(app)
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert "RAG // INSPECTOR" in response.text
+
+
 def test_health_endpoint() -> None:
     """GET /health returns 200 OK with status ok."""
     app = create_app(
@@ -155,6 +171,15 @@ def test_query_answerable_returns_grounded_response() -> None:
     assert len(payload.retrieved_chunks) == 1
     assert payload.retrieved_chunks[0].retriever == "reranker"
     assert payload.latency_ms >= 0.0
+    assert payload.evidence_sufficient is True
+    assert payload.verification_valid is True
+    assert set(payload.stage_timings_ms.keys()) >= {
+        "retrieve",
+        "rerank",
+        "generate",
+        "verify_citations",
+    }
+    assert all(duration >= 0.0 for duration in payload.stage_timings_ms.values())
     assert retriever.calls == [("How long are temporary logs kept?", 15)]
     assert reranker.calls == [("How long are temporary logs kept?", 1, 3)]
 
@@ -226,4 +251,7 @@ def test_query_unanswerable_short_circuits_when_no_chunks_retrieved() -> None:
     assert payload.answer.claims == []
     assert payload.answer.abstention_reason is not None
     assert payload.retrieved_chunks == []
+    assert payload.evidence_sufficient is False
+    assert payload.verification_valid is True
+    assert "abstain" in payload.stage_timings_ms
     assert llm_client.models.calls == []
