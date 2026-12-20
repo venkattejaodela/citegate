@@ -10,6 +10,16 @@ A production-grade, citation-enforced Retrieval-Augmented Generation (RAG) syste
 - **Strict Claim-Level Citation Verification**: Uses `configs/prompts/rag_v2.yaml` with `gemini-3.5-flash-lite` (`temperature: 0.0`) to produce Pydantic v2 structured answers, then deterministically verifies in `src/rag_app/generation/citation_verifier.py` that every cited `chunk_id` exists in the retrieved top-N context.
 - **CI-Gated Evaluation Harness**: Includes a 55-case golden dataset (`evals/golden_dataset.jsonl`), offline deterministic metrics, optional RAGAS evaluation (`--with-ragas`), and an automated GitHub Actions quality gate (`.github/workflows/rag-eval-gate.yml`).
 
+## Developer RAG Inspector UI
+
+*Live pipeline trace (`Retrieve → Rerank → Evidence Gate → Generate → Verify`), per-stage latency breakdown, and click-to-highlight claim citation verification.*
+
+### 1. Grounded Generation + Claim-Level Citation Verification
+![RAG Pipeline Inspector — Grounded](docs/assets/inspector-ui.png)
+
+### 2. Evidence Gate Short-Circuit (Zero-Cost Abstention on Out-of-Corpus Queries)
+![RAG Pipeline Inspector — Short-Circuited](docs/assets/inspector-short-circuit.png)
+
 ## Architecture
 
 ```mermaid
