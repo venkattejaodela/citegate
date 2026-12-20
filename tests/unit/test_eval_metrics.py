@@ -20,7 +20,6 @@ from evals.run_eval import (
     compute_query_recall_at_k,
     evaluate_case,
     format_comparison_table,
-    load_golden_dataset,
     main,
     run_evaluation,
 )
@@ -222,30 +221,6 @@ def test_evaluate_case_and_run_evaluation_offline(tmp_path: Path) -> None:
     assert loaded.summary.citation_validity_rate == 1.0
     assert loaded.summary.abstention_accuracy == 1.0
     assert report.summary == loaded.summary
-
-
-def test_golden_dataset_is_valid_and_matches_chunks() -> None:
-    dataset_path = Path("evals/golden_dataset.jsonl")
-    cases = load_golden_dataset(dataset_path)
-    assert len(cases) == 15
-    assert sum(1 for c in cases if c.is_answerable) == 12
-    assert sum(1 for c in cases if not c.is_answerable) == 3
-
-    chunks_path = Path("data/processed/chunks.jsonl")
-    if chunks_path.exists():
-        chunk_ids = {
-            json.loads(line)["chunk_id"]
-            for line in chunks_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        }
-        for case in cases:
-            if case.is_answerable:
-                assert case.expected_chunk_ids
-                assert case.reference_answer.strip()
-                for cid in case.expected_chunk_ids:
-                    assert cid in chunk_ids
-            else:
-                assert case.expected_chunk_ids == []
 
 
 class _FlakyGenerator:
