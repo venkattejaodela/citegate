@@ -67,6 +67,17 @@ Start the API server with hot reload and open the interactive Swagger UI at `htt
 uv run uvicorn rag_app.api.main:app --reload
 ```
 
+- **RAG Inspector UI (`GET /`)**: Open `http://localhost:8000/` for the built-in dark-mode developer inspector to run queries and inspect retrieved chunks, citations, and stage timings.
+- **Structured Telemetry (`X-Request-ID`)**: Every HTTP response includes an `X-Request-ID` header (echoed or auto-generated as UUID4) alongside structured JSON access and `POST /query` telemetry logs.
+
+### Docker Quickstart
+
+Run the containerized API with persistent `./data` storage and cached HuggingFace models in one command (after creating `.env` from `.env.example`):
+
+```bash
+docker compose up --build
+```
+
 ### 3. Run Offline Tests & Lint
 
 ```bash
