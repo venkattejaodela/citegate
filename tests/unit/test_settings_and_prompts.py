@@ -25,7 +25,7 @@ def test_load_pipeline_config_default() -> None:
     assert config.vector_store.collection_name == "docs_v1"
     assert config.retrieval.top_k == 5
     assert config.generation.model_name == "gemini-3.5-flash-lite"
-    assert config.generation.prompt_path == Path("configs/prompts/rag_v1.yaml")
+    assert config.generation.prompt_path == Path("configs/prompts/rag_v2.yaml")
 
 
 def test_load_settings_reads_env_file_and_env_override(

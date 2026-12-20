@@ -34,4 +34,4 @@ generation:
   model_name: "gemini-3.5-flash-lite"
   temperature: 0.0
   max_output_tokens: 2048
-  prompt_path: "configs/prompts/rag_v1.yaml"
+  prompt_path: "configs/prompts/rag_v2.yaml"
