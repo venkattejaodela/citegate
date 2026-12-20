@@ -1,5 +1,4 @@
-# Production RAG Application ("Ask My Docs")
-
+# CiteGate — Citation-Enforced RAG Engine ("Ask My Docs")
 A production-grade, citation-enforced Retrieval-Augmented Generation (RAG) system built with Python 3.12, LangGraph, ChromaDB, BM25, Cross-Encoder reranking, Gemini structured generation, and a CI-gated evaluation harness.
 
 ## Key Capabilities
