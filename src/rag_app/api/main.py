@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import time
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from rag_app.api.middleware import RequestTracingMiddleware
 from rag_app.generation.generator import AnswerGenerator, GenAIClientProtocol
 from rag_app.ingestion.indexer import index_directory
 from rag_app.orchestration.graph import (
@@ -24,6 +27,8 @@ from rag_app.retrieval.reranker import CrossEncoderReranker
 from rag_app.retrieval.vector_store import ChromaVectorStore
 from rag_app.schemas.generation import QueryRequest, QueryResponse
 from rag_app.settings import AppSettings, load_settings
+
+logger = logging.getLogger("rag_app.api.telemetry")
 
 
 class HealthResponse(BaseModel):
@@ -59,6 +64,7 @@ def create_app(
 ) -> FastAPI:
     """Create and configure the FastAPI application with injectable dependencies."""
     app = FastAPI(title="Production RAG API", version="0.1.0")
+    app.add_middleware(RequestTracingMiddleware)
     app.state.settings = settings
     app.state.vector_store = vector_store
     app.state.bm25_store = bm25_store
@@ -156,7 +162,7 @@ def create_app(
         )
 
     @app.post("/query", response_model=QueryResponse)
-    def query(request: QueryRequest) -> QueryResponse:
+    def query(request: QueryRequest, http_request: Request) -> QueryResponse:
         """Retrieve, rerank, gate, generate, and verify a grounded answer."""
         start = time.perf_counter()
         result = _get_pipeline().run(request.query, top_k=request.top_k)
@@ -168,13 +174,33 @@ def create_app(
         verification_valid = (
             verification_result.is_valid if verification_result is not None else True
         )
+        reranked_chunks = result["reranked_chunks"]
+        top_rerank_score: float | None = (
+            reranked_chunks[0].score if reranked_chunks else None
+        )
+        evidence_sufficient = bool(result.get("evidence_sufficient", False))
+        stage_timings_ms = dict(result.get("stage_timings_ms", {}))
+        request_id: str | None = getattr(http_request.state, "request_id", None)
+
+        telemetry_payload = {
+            "event": "query_completed",
+            "request_id": request_id,
+            "evidence_sufficient": evidence_sufficient,
+            "verification_valid": verification_valid,
+            "top_rerank_score": top_rerank_score,
+            "stage_timings_ms": stage_timings_ms,
+            "total_latency_ms": round(latency_ms, 3),
+        }
+        logger.info(json.dumps(telemetry_payload))
+
         return QueryResponse(
             answer=answer,
-            retrieved_chunks=result["reranked_chunks"],
+            retrieved_chunks=reranked_chunks,
             latency_ms=latency_ms,
-            evidence_sufficient=bool(result.get("evidence_sufficient", False)),
-            stage_timings_ms=dict(result.get("stage_timings_ms", {})),
+            evidence_sufficient=evidence_sufficient,
+            stage_timings_ms=stage_timings_ms,
             verification_valid=verification_valid,
+            request_id=request_id,
         )
 
     return app

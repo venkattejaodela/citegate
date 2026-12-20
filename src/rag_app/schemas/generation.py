@@ -76,3 +76,4 @@ class QueryResponse(BaseModel):
     evidence_sufficient: bool = True
     stage_timings_ms: dict[str, float] = Field(default_factory=dict)
     verification_valid: bool = True
+    request_id: str | None = None

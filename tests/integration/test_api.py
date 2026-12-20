@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from rag_app.api.main import create_app
@@ -255,3 +259,104 @@ def test_query_unanswerable_short_circuits_when_no_chunks_retrieved() -> None:
     assert payload.verification_valid is True
     assert "abstain" in payload.stage_timings_ms
     assert llm_client.models.calls == []
+
+
+def test_request_id_auto_generated_when_omitted(caplog: pytest.LogCaptureFixture) -> None:
+    """Middleware generates a UUID4 X-Request-ID and emits structured JSON access logs."""
+    app = create_app(
+        settings=load_settings(env_file=None),
+        retriever=FakeRetriever([]),
+        reranker=FakeReranker(),
+    )
+    client = TestClient(app)
+
+    with caplog.at_level(logging.INFO, logger="rag_app.api.telemetry"):
+        response = client.get("/health")
+
+    assert response.status_code == 200
+    request_id = response.headers.get("X-Request-ID")
+    assert request_id is not None
+    parsed_uuid = uuid.UUID(request_id)
+    assert parsed_uuid.version == 4
+
+    telemetry_records = [
+        json.loads(record.message)
+        for record in caplog.records
+        if record.name == "rag_app.api.telemetry"
+    ]
+    assert len(telemetry_records) == 1
+    access_log = telemetry_records[0]
+    assert access_log["request_id"] == request_id
+    assert access_log["method"] == "GET"
+    assert access_log["path"] == "/health"
+    assert access_log["status_code"] == 200
+    assert isinstance(access_log["latency_ms"], float)
+    assert access_log["latency_ms"] >= 0.0
+    assert "timestamp" in access_log
+
+
+def test_request_id_propagated_and_telemetry_logged_on_query(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Caller-supplied X-Request-ID is echoed in headers, QueryResponse, and JSON logs."""
+    chunk = _sample_retrieved_chunk()
+    retriever = FakeRetriever([chunk])
+    reranker = FakeReranker()
+    expected_answer = GeneratedAnswer(
+        answer="Temporary logs must be deleted after 30 days.",
+        is_answerable=True,
+        claims=[
+            Claim(
+                statement="Temporary logs must be deleted after 30 days.",
+                citations=[
+                    Citation(
+                        chunk_id="chunk-001",
+                        quote="deleting temporary logs after 30 days",
+                        page=2,
+                    )
+                ],
+            )
+        ],
+    )
+    llm_client = FakeGenAIClient(expected_answer)
+    app = create_app(
+        settings=load_settings(env_file=None),
+        retriever=retriever,
+        reranker=reranker,
+        llm_client=llm_client,
+    )
+    client = TestClient(app)
+
+    supplied_id = "trace-req-12345"
+    with caplog.at_level(logging.INFO, logger="rag_app.api.telemetry"):
+        response = client.post(
+            "/query",
+            headers={"X-Request-ID": supplied_id},
+            json={"query": "How long are temporary logs kept?", "top_k": 3},
+        )
+
+    assert response.status_code == 200
+    assert response.headers.get("X-Request-ID") == supplied_id
+    payload = QueryResponse.model_validate(response.json())
+    assert payload.request_id == supplied_id
+
+    telemetry_records = [
+        json.loads(record.message)
+        for record in caplog.records
+        if record.name == "rag_app.api.telemetry"
+    ]
+    assert len(telemetry_records) == 2
+
+    query_log = next(rec for rec in telemetry_records if rec.get("event") == "query_completed")
+    assert query_log["request_id"] == supplied_id
+    assert query_log["evidence_sufficient"] is True
+    assert query_log["verification_valid"] is True
+    assert query_log["top_rerank_score"] == 0.92
+    assert isinstance(query_log["stage_timings_ms"], dict)
+    assert query_log["total_latency_ms"] >= 0.0
+
+    access_log = next(rec for rec in telemetry_records if "method" in rec)
+    assert access_log["request_id"] == supplied_id
+    assert access_log["method"] == "POST"
+    assert access_log["path"] == "/query"
+    assert access_log["status_code"] == 200
